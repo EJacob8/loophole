@@ -8,6 +8,7 @@ $stmt->execute();
 
 $name = $_GET['name'] ?? 'guest';
 echo "Hello, " . htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
+echo htmlspecialchars($_SERVER['PHP_SELF'], ENT_QUOTES, 'UTF-8'); // XSS004-safe: escaped
 
 $cmd = $_POST['cmd'] ?? '';
 $allowed = ['resize', 'rotate'];
