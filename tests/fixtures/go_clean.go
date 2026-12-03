@@ -49,6 +49,13 @@ func runIt() {
 	exec.Command("/usr/bin/ls", "-la").Run() // direct binary, no shell
 }
 
+func runFixed() {
+	// A variable holding only a string literal is a fixed command,
+	// not user input (issue #391): no CMD003.
+	cmd := "ls"
+	exec.Command("sh", "-c", cmd).Run()
+}
+
 func strongCrypto(key []byte) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
