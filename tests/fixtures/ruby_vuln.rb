@@ -216,3 +216,47 @@ evil_re3 = Regexp.new("(a*)*") # REDOS001 (Regexp.new)
 input.match?(/(\d+)+/) # REDOS001 (match? call)
 simple_re = /(a|b)+$/ # safe: group repeats but holds no quantifier
 bounded_re = /\A\d{1,3}\z/ # safe: bounded pattern, no repeated group
+
+# Live credentials written to logs (LOG001).
+Rails.logger.info("login #{params[:password]}") # LOG001 (interpolated source)
+Rails.logger.debug("token=#{token}") # LOG001 (interpolated variable)
+logger.warn(password) # LOG001 (bare variable)
+Rails.logger.warn(params[:password]) # LOG001 (direct source)
+logger.error("auth #@token") # LOG001 (shorthand interpolation)
+STDOUT.puts("secret=#{secret}") # LOG001 (STDOUT)
+puts "api_key=#{api_key}" # LOG001 (puts)
+# Zip Slip: rubyzip extracts member names verbatim (ZIP001).
+require 'zip'
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    entry.extract(File.join('/tmp/unpacked', entry.name)) # ZIP001 (entry name joined into dest)
+  end
+end
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    zip.extract(entry, File.join('/tmp/out', entry.name)) # ZIP001 (Zip::File#extract)
+  end
+end
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    name = entry.name
+    entry.extract(File.join('/tmp/out', name)) # ZIP001 (name via variable)
+  end
+end
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    target = File.join('/tmp/out', entry.name)
+    entry.extract(target) # ZIP001 (target via variable)
+  end
+end
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    entry.extract # ZIP001 (bare extract: dest defaults to entry name)
+  end
+end
+Zip::File.open('uploads/archive.zip') do |zip|
+  zip.each do |entry|
+    entry.extract( # ZIP001 (multiline call)
+      File.join('/tmp/out', entry.name))
+  end
+end

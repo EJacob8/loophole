@@ -285,7 +285,8 @@ EXPECTED = {
                    "PROTO001", "NOSQL001", "REDIR001", "JWT002", "UPL001",
                    "REDOS001", "REDOS002", "LOG001", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
-                   "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005"},
+                   "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
+                   "EXTRACT001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -295,7 +296,7 @@ EXPECTED = {
                    "DESER001", "NOSQL001", "XXE001", "REDIR001", "ZIP001",
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LDAP001", "HDR001", "XSS006",
-                   "CRY003", "CRY004", "XPATH001", "CRY006"},
+                   "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"TF001", "TF002", "TF003", "TF004"},
@@ -313,7 +314,8 @@ EXPECTED = {
                      "DESER001", "XXE001", "REDIR001", "ZIP001", "UPL001",
                      "REDOS001", "REDOS002", "TLS002", "CRY005", "LOG001", "LDAP001",
                      "RAND004", "JWT001", "JWT002", "NOSQL001", "ERR001", "CORS001", "DBG001",
-                     "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006"},
+                     "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
+                     "DISP001", "ASSERT001", "HDR001"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -321,11 +323,11 @@ EXPECTED = {
     "v2_vuln.py": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
                    "CMP001", "DESER002"},
     "v2_vuln.php": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
-                    "CMP001", "RAND004"},
+                    "CMP001", "RAND004", "HDR001"},
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005"},
     "ruby_vuln.rb": {"CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY006", "REDOS001", "ZIP001", "LOG001", "SSRF001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005"},
     "cs_vuln.cs": {"CMD006", "SQLI006", "XSS008", "DESER004", "TLS005",
                    "SEC001", "SEC002", "CRY001", "CRY002", "CRY003", "CRY006"},
@@ -344,6 +346,99 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
          "ruby_redirect_clean.rb", "tf_clean.tf", "k8s_clean.yaml",
          "cs_clean.cs",
          "rs_clean.rs"]
+
+# Rule x language firing matrix (issue #99). The EXPECTED lists above
+# are subset assertions: they cannot notice when a rule stops firing for
+# one language. PINNED_MATRIX is the full set of (rule_id, language)
+# pairs that fire on at least one vulnerable fixture, measured
+# 2026-12-03 against current main (261 of 300 supported pairs).
+# EXEMPT_MATRIX lists the 39 supported pairs that never fire on any
+# vulnerable fixture — no fixture exercises them yet. When a contributor
+# adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
+# same PR; when a pinned pair stops firing, test_fixture_matrix_pinned
+# fails and names it.
+PINNED_MATRIX = {
+    ("ASSERT001", "php"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "py"),
+    ("BIND001", "rs"), ("CLEAR001", "rb"), ("CMD001", "js"), ("CMD002", "py"),
+    ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
+    ("CMD007", "rs"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
+    ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"),
+    ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
+    ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
+    ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
+    ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
+    ("CRY001", "py"), ("CRY001", "rb"), ("CRY001", "rs"), ("CRY002", "cs"),
+    ("CRY002", "go"), ("CRY002", "js"), ("CRY002", "php"), ("CRY002", "py"),
+    ("CRY002", "rb"), ("CRY002", "rs"), ("CRY003", "cs"), ("CRY003", "go"),
+    ("CRY003", "js"), ("CRY003", "php"), ("CRY003", "py"), ("CRY004", "go"),
+    ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY005", "go"),
+    ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
+    ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
+    ("CRY006", "rb"), ("CRY006", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
+    ("CSRF001", "py"), ("DBG001", "go"), ("DBG001", "js"), ("DBG001", "php"),
+    ("DBG001", "py"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
+    ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
+    ("DISP001", "php"), ("DISP001", "rb"), ("DOS001", "go"), ("ERR001", "go"),
+    ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
+    ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
+    ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
+    ("EVAL006", "py"), ("EXC001", "js"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
+    ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
+    ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
+    ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
+    ("LDAP001", "rb"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
+    ("LOG001", "py"), ("LOG001", "rb"), ("MASS001", "rb"), ("NOSQL001", "go"),
+    ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"), ("PATH001", "go"),
+    ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
+    ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
+    ("PATH002", "py"), ("PATH002", "rs"), ("PATH003", "py"), ("PERM001", "rs"),
+    ("PPROF001", "go"), ("PROTO001", "js"), ("RAND001", "js"), ("RAND002", "py"),
+    ("RAND003", "go"), ("RAND004", "php"), ("RAND005", "rb"), ("REDIR001", "go"),
+    ("REDIR001", "js"), ("REDIR001", "php"), ("REDIR001", "py"), ("REDIR001", "rb"),
+    ("REDIR002", "js"), ("REDOS001", "go"), ("REDOS001", "js"), ("REDOS001", "php"),
+    ("REDOS001", "py"), ("REDOS001", "rb"), ("REDOS001", "rs"), ("REDOS002", "go"),
+    ("REDOS002", "js"), ("REDOS002", "php"), ("REDOS002", "py"), ("SEC001", "cs"),
+    ("SEC001", "go"), ("SEC001", "js"), ("SEC001", "php"), ("SEC001", "py"),
+    ("SEC001", "rb"), ("SEC001", "rs"), ("SEC002", "cs"), ("SEC002", "go"),
+    ("SEC002", "js"), ("SEC002", "php"), ("SEC002", "py"), ("SEC002", "rb"),
+    ("SEC002", "rs"), ("SEC003", "go"), ("SEC003", "js"), ("SEC003", "php"),
+    ("SEC003", "py"), ("SEC003", "rb"), ("SEC003", "rs"), ("SEC004", "go"),
+    ("SEC004", "js"), ("SEC004", "php"), ("SEC004", "py"), ("SEC004", "rb"),
+    ("SEC004", "rs"), ("SEC005", "go"), ("SEC005", "js"), ("SEC005", "php"),
+    ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"), ("SEC006", "rs"),
+    ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
+    ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSRF001", "go"),
+    ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"), ("SSRF001", "rb"),
+    ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"), ("SSTI001", "py"),
+    ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
+    ("TIMEOUT001", "py"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
+    ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "go"), ("TLS002", "js"),
+    ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
+    ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS004", "go"),
+    ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "go"), ("UPL001", "js"),
+    ("UPL001", "php"), ("UPL001", "py"), ("XPATH001", "js"), ("XPATH001", "php"),
+    ("XPATH001", "py"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
+    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS006", "py"),
+    ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
+    ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
+    ("ZIP001", "rb"),
+}
+
+EXEMPT_MATRIX = {
+    ("ASSERT001", "py"), ("BIND001", "go"), ("BIND001", "js"), ("BIND001", "php"),
+    ("BIND001", "py"), ("BIND001", "rb"), ("CLEAR001", "go"), ("CLEAR001", "js"),
+    ("CLEAR001", "php"), ("CLEAR001", "py"), ("DOCK001", "docker"), ("DOCK002", "docker"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("EXC001", "php"),
+    ("EXC001", "py"), ("LS001", "js"), ("MSG001", "js"), ("PERM001", "go"),
+    ("PERM001", "js"), ("PERM001", "php"), ("PERM001", "py"), ("PERM001", "rb"),
+    ("SEC003", "cs"), ("SEC004", "cs"), ("SEC005", "cs"), ("SEC006", "cs"),
+    ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"), ("SEC006", "py"),
+    ("SEC006", "rb"), ("SSH001", "go"), ("SSH001", "js"), ("SSH001", "php"),
+    ("SSH001", "py"), ("SSH001", "rb"), ("XSS007", "rb"),
+}
+
 
 
 class TestFixtures(unittest.TestCase):
@@ -421,6 +516,58 @@ class TestFixtures(unittest.TestCase):
                             self.assertNotIn(
                                 n, crlf_hits,
                                 f"{name}:{n} literal header must stay silent")
+
+    def test_fixture_matrix_pinned(self):
+        """The full (rule, language) firing matrix is pinned (issue #99):
+        every pinned pair must still fire on the fixture corpus, no
+        exempt pair may fire without being moved to PINNED_MATRIX, and
+        PINNED_MATRIX + EXEMPT_MATRIX must cover the RULES registry
+        exactly, so a new rule cannot slip in uncovered."""
+        sys.path.insert(0, ROOT)
+        import loophole
+        # Every vulnerable fixture in the directory must be listed in
+        # EXPECTED, so a fixture added without an EXPECTED entry cannot
+        # escape the matrix scan. (custom_rule_vuln.py is scanned by the
+        # custom-rule tests, not by this matrix test.)
+        vuln_files = {f for f in os.listdir(FIX)
+                      if "_vuln" in f and f != "custom_rule_vuln.py"}
+        self.assertFalse(
+            vuln_files - set(EXPECTED),
+            f"vulnerable fixtures missing from EXPECTED: "
+            f"{sorted(vuln_files - set(EXPECTED))}")
+        fired = set()
+        for name in EXPECTED:
+            path = os.path.join(FIX, name)
+            lang = loophole.detect_lang(path)
+            _, findings = scan(path)
+            fired |= {(f["rule_id"], lang) for f in findings}
+        registry = {(rid, lang) for rid, langs, _ in loophole.RULES
+                    for lang in langs}
+        # Every fired pair must be in the registry, so unexpected scanner
+        # output cannot pass unnoticed.
+        unknown = fired - registry
+        self.assertFalse(
+            unknown,
+            f"fired pairs not in RULES: {sorted(unknown)}")
+        missing = PINNED_MATRIX - fired
+        self.assertFalse(
+            missing,
+            f"pinned (rule, language) pairs stopped firing: "
+            f"{sorted(missing)}")
+        newly = fired & EXEMPT_MATRIX
+        self.assertFalse(
+            newly,
+            f"exempt pairs now fire — move them to PINNED_MATRIX: "
+            f"{sorted(newly)}")
+        unlisted = registry - PINNED_MATRIX - EXEMPT_MATRIX
+        self.assertFalse(
+            unlisted,
+            f"RULES pairs not listed in PINNED_MATRIX or "
+            f"EXEMPT_MATRIX: {sorted(unlisted)}")
+        stale = (PINNED_MATRIX | EXEMPT_MATRIX) - registry
+        self.assertFalse(
+            stale,
+            f"pairs listed but no longer in RULES: {sorted(stale)}")
 
     def test_clean_fixtures(self):
         for name in CLEAN:
@@ -1650,6 +1797,55 @@ class TestFixtures(unittest.TestCase):
                 if name is not None:
                     os.rmdir(os.path.dirname(path))
 
+    def test_issue300_hdr001_php(self):
+        """Issue #300: HDR001 ports to PHP — a file that handles
+        requests (superglobal use, a redirect, or output) with no
+        security headers anywhere fires HDR001 exactly once, at the
+        first request-handling line; a file that sends the baseline
+        headers, or that handles no requests at all, stays silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr001(source):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".php", mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR001"]
+            finally:
+                os.unlink(path)
+
+        headers = (
+            "header(\"Content-Security-Policy: default-src 'self'\");\n"
+            "header(\"X-Frame-Options: DENY\");\n"
+            "header(\"X-Content-Type-Options: nosniff\");\n"
+            "header(\"Strict-Transport-Security: max-age=31536000\");\n")
+        bare = ("<?php\n"
+                "$id = $_GET['id'];\n"
+                "echo \"Hello, \" . $id;\n")
+        hits = hdr001(bare)
+        self.assertEqual(len(hits), 1,
+                         "bare PHP handler must fire HDR001 exactly once")
+        self.assertEqual(hits[0].line, 2,
+                         "HDR001 must report at the request-handling line")
+        self.assertEqual(hits[0].severity, "medium")
+        # Baseline headers anywhere in the file silence the rule.
+        self.assertEqual(hdr001("<?php\n" + headers + bare[6:]), [],
+                         "PHP handler sending the baseline headers must "
+                         "stay silent")
+        # A redirect alone counts as handling requests.
+        hits = hdr001("<?php\nheader('Location: /dashboard');\n")
+        self.assertEqual(len(hits), 1,
+                         "redirect-only PHP file must fire HDR001 once")
+        # Pure code with no request handling stays silent.
+        self.assertEqual(hdr001("<?php\n"
+                                "function add($a, $b) {\n"
+                                "    return $a + $b;\n"
+                                "}\n"), [],
+                         "PHP file handling no requests must stay silent")
+
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
         request body (r.Body, req.Body, c.Request.Body) fires, while
@@ -1909,6 +2105,155 @@ class TestFixtures(unittest.TestCase):
                     "ZIP001 hit the wrong line "
                     f"(want {want!r} on {hit_line!r}):\n{source}")
 
+    def test_zip001_ruby(self):
+        """Issue #213: ZIP001 Ruby port — entry.extract / zip.extract
+        inside a Zip::File.open block fires once per sink when the
+        target path is built from the entry name (directly, through a
+        variable, via interpolation, or bare — the destination then
+        defaults to the entry name); a guarded extraction (resolved
+        path verified to stay inside the destination, or an entry-name
+        '..' check), a fixed destination, read-only entry access, a
+        sink named only in a comment or a string, and a file with no
+        rubyzip use stay silent."""
+        head = "require 'zip'\n"
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (head + "Zip::File.open(params[:archive]) do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    entry.extract(File.join('/tmp/unpacked', entry.name))\n"
+             "  end\nend\n",
+             "entry.extract(File.join('/tmp/unpacked', entry.name))"),
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    zip.extract(entry, File.join('/tmp/out', entry.name))\n"
+             "  end\nend\n",
+             "zip.extract(entry, File.join("),
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    name = entry.name\n"
+             "    entry.extract(File.join('/tmp/out', name))\n"
+             "  end\nend\n",
+             "entry.extract(File.join('/tmp/out', name))"),
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    target = File.join('/tmp/out', entry.name)\n"
+             "    entry.extract(target)\n"
+             "  end\nend\n",
+             "entry.extract(target)"),
+            # bare entry.extract: dest defaults to the entry name
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    entry.extract\n"
+             "  end\nend\n",
+             "entry.extract"),
+            # sink call split across lines still fires on its first line
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    entry.extract(\n"
+             "      File.join('/tmp/out', entry.name))\n"
+             "  end\nend\n",
+             "entry.extract("),
+            # brace form
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each { |entry| "
+             "entry.extract(File.join('/tmp/out', entry.name)) }\n"
+             "end\n",
+             "entry.extract(File.join("),
+            # interpolated entry name in the destination
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    entry.extract(File.join('/tmp/out', \"#{entry.name}\"))\n"
+             "  end\nend\n",
+             "entry.extract(File.join("),
+            # guarded extraction: expand_path + start_with? stays silent
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    target = File.expand_path(File.join('/tmp/out', entry.name))\n"
+             "    next unless target.start_with?(File.expand_path('/tmp/out') + File::SEPARATOR)\n"
+             "    entry.extract(target)\n"
+             "  end\nend\n",
+             None),
+            # entry-name traversal check stays silent
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    next if entry.name.include?('..')\n"
+             "    entry.extract(File.join('/tmp/out', entry.name))\n"
+             "  end\nend\n",
+             None),
+            # fixed destination stays silent
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    entry.extract('/tmp/fixed.txt')\n"
+             "  end\nend\n",
+             None),
+            # read-only entry access stays silent
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    content = entry.get_input_stream.read\n"
+             "    puts content\n"
+             "  end\nend\n",
+             None),
+            # sink named only in a comment stays silent
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    # entry.extract(File.join('/tmp/out', entry.name))\n"
+             "  end\nend\n",
+             None),
+            # sink named only in a string stays silent
+            (head + "Zip::File.open('a.zip') do |zip|\n"
+             "  zip.each do |entry|\n"
+             "    example = \"entry.extract(File.join('/tmp/out', entry.name))\"\n"
+             "    puts example\n"
+             "  end\nend\n",
+             None),
+            # no rubyzip use: an .extract call elsewhere is not an extraction
+            ("entries.each do |entry|\n"
+             "  entry.extract(File.join('/tmp/out', entry.name))\n"
+             "end\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".rb")
+            hits = [f for f in findings if f["rule_id"] == "ZIP001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "ZIP001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "ZIP001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "ZIP001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_ruby_zip001_fixture_lines(self):
+        """Issue #213: every ZIP001-marked line in ruby_vuln.rb fires
+        ZIP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "ruby_vuln.rb"))
+        zip_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "ZIP001"}
+        with open(os.path.join(FIX, "ruby_vuln.rb"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "# ZIP001" in line
+        }
+        self.assertEqual(
+            zip_lines, expected_lines,
+            "ZIP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - zip_lines)}, "
+            f"extra {sorted(zip_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "ZIP001"}, {"high"})
+
     def test_dedupe_identical_findings(self):
         """Issue #55: a rule double-emitting the same finding on one
         line must be reported once across text, JSON and SARIF outputs,
@@ -2037,6 +2382,177 @@ class TestFixtures(unittest.TestCase):
                 [r["ruleId"] for r in results].count("SEC001"), 1,
                 "SARIF report repeated the finding")
 
+    def test_sarif_fingerprints_distinct_for_cwe_pair(self):
+        """Follow-up to #337: two CRY004 findings with different CWEs
+        on one line must get distinct SARIF partialFingerprints, while
+        a lone finding keeps the plain rule|path|snippet hash and
+        fingerprints stay stable across scans."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "cry.js")
+            with open(target, "w") as fh:
+                fh.write(
+                    "const a = crypto.createCipheriv('aes-256-cbc', k, "
+                    "'0011223344556677'); const b = "
+                    "crypto.createCipheriv('aes-256-gcm', k, "
+                    "'0011223344556677');\n")
+            found, _ = loophalt.scan_path(tmp, [])
+            cry = [f for f in found if f.rule_id == "CRY004"]
+            self.assertEqual(sorted(f.cwe for f in cry),
+                             ["CWE-323", "CWE-329"])
+            sarif_path = os.path.join(tmp, "out.sarif")
+
+            def fingerprints(findings):
+                loophalt.write_sarif(findings, sarif_path)
+                with open(sarif_path) as fh:
+                    sarif = json.load(fh)
+                return [r["partialFingerprints"]["loophalt/v1"]
+                        for r in sarif["runs"][0]["results"]]
+
+            fps = fingerprints(cry)
+            self.assertEqual(len(set(fps)), 2,
+                             "CWE-differing findings share a SARIF "
+                             "fingerprint")
+            by_cwe = {f.cwe: fp for f, fp in zip(cry, fps)}
+            cbc = [f for f in cry if f.cwe == "CWE-329"][0]
+            gcm = [f for f in cry if f.cwe == "CWE-323"][0]
+            plain = hashlib.sha1(
+                ("CRY004|%s|%s" % (cbc.path, cbc.snippet.strip()))
+                .encode("utf-8", "replace")).hexdigest()
+            self.assertEqual(
+                by_cwe["CWE-329"], plain,
+                "the earliest CWE partition must keep the plain "
+                "fingerprint")
+            self.assertEqual(
+                by_cwe["CWE-323"],
+                hashlib.sha1(
+                    ("CRY004|%s|%s|CWE-323"
+                     % (gcm.path, gcm.snippet.strip()))
+                    .encode("utf-8", "replace")).hexdigest(),
+                "the later CWE partition must hash with its CWE")
+            # a lone finding keeps the plain fingerprint, and the
+            # pair's fingerprints are stable across scans
+            self.assertEqual(fingerprints([cbc]), [plain])
+            self.assertEqual(fingerprints(cry), fps)
+
+    def test_gitlab_ids_distinct_for_cwe_pair(self):
+        """Follow-up to #337 (CodeRabbit): the CRY004 pair — same
+        rule, path and snippet, different CWEs on one line — must get
+        distinct GitLab ids. This is the fixture the uniqueness test
+        did not cover; the first occurrence keeps the plain baseline
+        hash (occurrence-rank disambiguation, unchanged)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "cry.js")
+            with open(target, "w") as fh:
+                fh.write(
+                    "const a = crypto.createCipheriv('aes-256-cbc', k, "
+                    "'0011223344556677'); const b = "
+                    "crypto.createCipheriv('aes-256-gcm', k, "
+                    "'0011223344556677');\n")
+            found, _ = loophalt.scan_path(tmp, [])
+            cry = [f for f in found if f.rule_id == "CRY004"]
+            self.assertEqual(sorted(f.cwe for f in cry),
+                             ["CWE-323", "CWE-329"])
+            out = os.path.join(tmp, "report.json")
+            loophalt.write_gitlab(cry, out)
+            with open(out) as fh:
+                report = json.load(fh)
+            vulns = report["vulnerabilities"]
+            self.assertEqual(len(vulns), 2)
+            self.assertEqual(len({v["id"] for v in vulns}), 2,
+                             "CWE-differing findings share a GitLab id")
+            by_cwe = {v["identifiers"][-1]["value"]: v for v in vulns}
+            cbc = [f for f in cry if f.cwe == "CWE-329"][0]
+            key = "|".join(("CRY004", cbc.path, cbc.snippet))
+            self.assertEqual(
+                by_cwe["329"]["id"],
+                hashlib.sha256(key.encode("utf-8")).hexdigest(),
+                "first occurrence must keep the plain baseline hash")
+            loophalt.write_gitlab(cry, out)
+            with open(out) as fh:
+                report2 = json.load(fh)
+            self.assertEqual(
+                {v["id"] for v in report2["vulnerabilities"]},
+                {v["id"] for v in vulns},
+                "GitLab ids must be stable across scans")
+
+    def test_baseline_cwe_qualified_entries(self):
+        """Follow-up to #337 (Sourcery): a baseline entry for one CWE
+        must not suppress the same rule/path/snippet finding with a
+        different CWE. Entries written now carry "cwe"; a legacy entry
+        without it keeps the old plain-key behaviour."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        js = ("const a = crypto.createCipheriv('aes-256-cbc', k, "
+              "'0011223344556677'); const b = "
+              "crypto.createCipheriv('aes-256-gcm', k, "
+              "'0011223344556677');\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "cry.js")
+            with open(target, "w") as fh:
+                fh.write(js)
+            found, _ = loophalt.scan_path(tmp, [])
+            cry = [f for f in found if f.rule_id == "CRY004"]
+            cbc = [f for f in cry if f.cwe == "CWE-329"][0]
+            gcm = [f for f in cry if f.cwe == "CWE-323"][0]
+            base = os.path.join(tmp, "baseline.json")
+            # baseline written when only the CBC finding existed
+            loophalt.write_baseline([cbc], base)
+            known = loophalt.load_baseline(base)
+            self.assertTrue(loophalt._baseline_covers(cbc, known))
+            self.assertFalse(
+                loophalt._baseline_covers(gcm, known),
+                "CBC baseline entry suppressed the GCM finding")
+            # baseline written with both findings suppresses both
+            loophalt.write_baseline(cry, base)
+            known = loophalt.load_baseline(base)
+            self.assertTrue(all(loophalt._baseline_covers(f, known)
+                                for f in cry))
+            # legacy format-2 baseline without "cwe" still suppresses
+            # both (plain-key behaviour, unchanged)
+            with open(base) as fh:
+                data = json.load(fh)
+            for e in data["entries"]:
+                e.pop("cwe", None)
+            with open(base, "w") as fh:
+                json.dump(data, fh)
+            known = loophalt.load_baseline(base)
+            self.assertTrue(all(loophalt._baseline_covers(f, known)
+                                for f in cry))
+        # end to end through the CLI: a baseline holding only the CBC
+        # entry must still report the GCM finding. --write-baseline
+        # returns before the JSON report is written, so that step runs
+        # through subprocess directly instead of the scan() helper.
+        with tempfile.TemporaryDirectory() as tmp, \
+                tempfile.TemporaryDirectory() as base_dir:
+            target = os.path.join(tmp, "cry.js")
+            with open(target, "w") as fh:
+                fh.write(js)
+            base = os.path.join(base_dir, "baseline.json")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", tmp,
+                 "--write-baseline", base, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 0,
+                             proc.stdout + proc.stderr)
+            with open(base) as fh:
+                data = json.load(fh)
+            data["entries"] = [e for e in data["entries"]
+                               if e.get("cwe") != "CWE-323"]
+            self.assertEqual(len(data["entries"]), 1)
+            with open(base, "w") as fh:
+                json.dump(data, fh)
+            code, findings = scan(tmp, "--baseline", base)
+            # a lone medium finding exits 0; the assertion that
+            # matters is which finding survived the filter
+            self.assertEqual(
+                [(f["rule_id"], f.get("cwe")) for f in findings],
+                [("CRY004", "CWE-323")],
+                "baseline hid the GCM finding alongside the CBC one")
+
     def test_skip_binary_and_oversized_files(self):
         """Issue #49: binary files and files over --max-size are
         skipped, counted in summary.skipped, and yield no findings,
@@ -2060,8 +2576,8 @@ class TestFixtures(unittest.TestCase):
             self.assertEqual(data["summary"]["files_scanned"], 0)
             self.assertEqual(data["summary"]["skipped"], 2)
             self.assertEqual(data["summary"]["ignored"], 0)
-            self.assertIn("2 file(s) skipped (binary or oversized)",
-                          proc.stdout)
+            self.assertIn("2 file(s) skipped (not a regular file, "
+                          "binary or oversized)", proc.stdout)
             # With the default cap only the binary file is skipped;
             # the oversized-under-default file is scanned and flagged.
             code, data = scan_json(tmp)
@@ -2070,6 +2586,37 @@ class TestFixtures(unittest.TestCase):
             self.assertTrue(data["findings"])
             self.assertEqual(data["summary"]["files_scanned"], 1)
             self.assertEqual(data["summary"]["skipped"], 1)
+
+    def test_issue491_a_fifo_is_skipped_instead_of_hanging(self):
+        """Issue #491: a FIFO whose extension maps to a language made the
+        scan hang for ever. skip_reason() opened the file to sniff it, and
+        open() on a FIFO blocks until a writer appears. It is skipped and
+        counted, and a regular file beside it is still scanned."""
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("mkfifo is not available on this platform")
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkfifo(os.path.join(tmp, "fifo.py"))
+            with open(os.path.join(tmp, "plain.py"), "w") as fh:
+                fh.write("x = 1\n")
+            with tempfile.NamedTemporaryFile(suffix=".json",
+                                             delete=False) as fh:
+                out = fh.name
+            try:
+                proc = subprocess.run(
+                    [sys.executable, SCANNER, "scan", tmp,
+                     "--json", out, "--no-color"],
+                    capture_output=True, text=True, cwd=ROOT, timeout=60)
+                with open(out) as fh:
+                    data = json.load(fh)
+            finally:
+                os.unlink(out)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("1 file(s) skipped (not a regular file, "
+                          "binary or oversized)", proc.stdout)
+            self.assertEqual(data["summary"]["files_scanned"], 1,
+                             "the regular file beside the FIFO is scanned")
+            self.assertEqual(data["summary"]["skipped"], 1)
+            self.assertEqual(data["findings"], [])
 
     def test_utf16_source_is_scanned_not_skipped(self):
         """Issue #227: UTF-16 source is NUL-dense, so the binary sniff
@@ -2395,6 +2942,215 @@ class TestFixtures(unittest.TestCase):
         import loophalt
         line = 'u := "http://" + r.URL.Query().Get("h")'
         self.assertEqual(loophalt._code_line(line, "go"), line)
+
+    def test_cmd003_allowlisted_arg_not_flagged(self):
+        """Issue #264: a Go value validated against an allowlist before
+        exec.Command must not fire the high-severity tainted-arg
+        variant — map-membership check + early exit, comma-ok form,
+        slices.Contains, or switch over string literals. An unvalidated
+        value still fires, a check after the sink does not count, and
+        routing the value through sh -c stays critical even when
+        allowlisted. Follow-up hardening: the guard's rejection branch
+        (or the switch's default) must exit, the value must not be
+        reassigned between guard and sink, a guard for one name never
+        validates another, a guard named inside a string literal does
+        not count, and every tainted argument must be allowlisted.
+        Second round: the guard's `if` must not carry an extra `&&`
+        conjunct, the allowlist collection must not be built from the
+        value itself, and switch cases must be string literals."""
+        header = "package main\n\nfunc handle(r Request) {\n"
+        footer = "\t_ = cmd\n}\n"
+        allow_map = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        allow_ok = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif _, ok := allowed[mode]; !ok { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        allow_switch = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tswitch mode {\n'
+            '\tcase "report", "summary":\n'
+            '\tdefault:\n'
+            '\t\tlog.Fatal("bad mode")\n'
+            '\t}\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        unvalidated = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        late_check = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+        )
+        allow_sh = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("sh", "-c", "tool "+mode)\n'
+        )
+        allow_contains = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := []string{"report", "summary"}\n'
+            '\tif !slices.Contains(allowed, mode) { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        switch_no_default = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tswitch mode {\n'
+            '\tcase "report", "summary":\n'
+            '\t}\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        switch_dead_default = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tswitch mode {\n'
+            '\tcase "report", "summary":\n'
+            '\tdefault:\n'
+            '\t\tprintln("bad mode")\n'
+            '\t}\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        guard_no_exit = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { println("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        guard_comma_ok_no_exit = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif _, ok := allowed[mode]; !ok { println("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        reassigned = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tmode = r.URL.Query().Get("mode")\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        wrong_name = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tmode2 := r.URL.Query().Get("mode2")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode2)\n'
+        )
+        literal_guard = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\t_ = "if !allowed[mode] { log.Fatal(\\"bad mode\\") }"\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        two_args_one_bad = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tother := r.URL.Query().Get("other")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode, other)\n'
+        )
+        two_args_both_ok = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tother := r.URL.Query().Get("other")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tif !allowed[other] { log.Fatal("bad other") }\n'
+            '\tcmd := exec.Command("tool", mode, other)\n'
+        )
+        switch_nonliteral_case = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tother := r.URL.Query().Get("other")\n'
+            '\tswitch mode {\n'
+            '\tcase other:\n'
+            '\tdefault:\n'
+            '\t\tlog.Fatal("bad mode")\n'
+            '\t}\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        guard_extra_conjunct = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tenforce := true\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] && enforce { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        allowlist_from_value = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := []string{mode}\n'
+            '\tif !slices.Contains(allowed, mode) { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        allowlist_map_from_value = (
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{mode: true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+        )
+        cases = [
+            ("map", allow_map, []),
+            ("comma-ok", allow_ok, []),
+            ("switch", allow_switch, []),
+            ("unvalidated", unvalidated, ["high"]),
+            ("late-check", late_check, ["high"]),
+            ("allowlisted-sh", allow_sh, ["critical"]),
+            ("slices-contains", allow_contains, []),
+            ("switch-no-default", switch_no_default, ["high"]),
+            ("switch-dead-default", switch_dead_default, ["high"]),
+            ("guard-no-exit", guard_no_exit, ["high"]),
+            ("comma-ok-no-exit", guard_comma_ok_no_exit, ["high"]),
+            ("reassigned", reassigned, ["high"]),
+            ("wrong-name", wrong_name, ["high"]),
+            ("literal-guard", literal_guard, ["high"]),
+            ("two-args-one-bad", two_args_one_bad, ["high"]),
+            ("two-args-both-ok", two_args_both_ok, []),
+            ("switch-nonliteral-case", switch_nonliteral_case, ["high"]),
+            ("guard-extra-conjunct", guard_extra_conjunct, ["high"]),
+            ("allowlist-from-value", allowlist_from_value, ["high"]),
+            ("allowlist-map-from-value", allowlist_map_from_value, ["high"]),
+        ]
+        for name, body, severities in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with open(os.path.join(tmp, "a.go"), "w") as fh:
+                        fh.write(header + body + footer)
+                    _code, data = scan_json(tmp)
+                    hits = [f for f in data["findings"]
+                            if f["rule_id"] == "CMD003"]
+                    self.assertEqual([f["severity"] for f in hits],
+                                     severities,
+                                     name + ": " + str(hits))
+
+    def test_cmd003_allowlist_guard_in_other_function_ignored(self):
+        """Issue #264 follow-up: a guard in an earlier, unrelated
+        function must not silence a sink in a later function — the
+        guard search is scoped to the enclosing function."""
+        src = (
+            "package main\n\n"
+            "func guard(r Request) {\n"
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tallowed := map[string]bool{"report": true, "summary": true}\n'
+            '\tif !allowed[mode] { log.Fatal("bad mode") }\n'
+            "}\n\n"
+            "func handle(r Request) {\n"
+            '\tmode := r.URL.Query().Get("mode")\n'
+            '\tcmd := exec.Command("tool", mode)\n'
+            "\t_ = cmd\n}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "a.go"), "w") as fh:
+                fh.write(src)
+            _code, data = scan_json(tmp)
+            hits = [f for f in data["findings"]
+                    if f["rule_id"] == "CMD003"]
+            self.assertEqual([f["severity"] for f in hits], ["high"])
 
     def test_negative_max_size_rejected(self):
         """Issue #229: a negative --max-size exits 2 with a clear
@@ -4111,6 +4867,109 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_disp001_php_dynamic_dispatch(self):
+        """DISP001 (issue #360): call_user_func / call_user_func_array
+        with a tainted callable, variable method calls and variable
+        variables on tainted input fire; literal callables, fixed
+        method names, literal-assigned names, method calls, string
+        mentions and comments stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "$fn = $_GET['fn'];\n"                             # 1
+            "call_user_func($fn, $_GET['x']);\n"               # 2 DISP001
+            "call_user_func($_GET['fn'], $_GET['x']);\n"       # 3 DISP001
+            "call_user_func_array($fn, [$_GET['x']]);\n"       # 4 DISP001
+            "$method = $_GET['method'];\n"                     # 5
+            "$svc->$method();\n"                               # 6 DISP001
+            "$svc->{$method}();\n"                             # 7 DISP001
+            "$varname = $_GET['name'];\n"                      # 8
+            "$$varname = 'x';\n"                               # 9 DISP001
+            "${$varname} = 'y';\n"                             # 10 DISP001
+            "$x = $$varname;\n"                                # 11 DISP001
+            "call_user_func('del_' . $_GET['suffix'], $x);\n"  # 12 DISP001
+            "call_user_func([$svc, $method], $x);\n"           # 13 DISP001
+            "call_user_func('strtolower', $name);\n"           # 14 silent
+            "$handler = 'strtolower';\n"                       # 15
+            "call_user_func($handler, $name);\n"               # 16 silent
+            "$svc->save();\n"                                  # 17 silent
+            "$safe = 'name';\n"                                # 18
+            "$$safe = 'x';\n"                                  # 19 silent
+            "// call_user_func($fn, $_GET['x']);\n"            # 20 silent
+            "$s = \"call_user_func($fn)\";\n"                  # 21 silent
+            "$obj->call_user_func($fn);\n"                     # 22 silent
+            "$clean = 'strtolower';\n"                         # 23
+            "call_user_func($clean, $name);\n"                 # 24 silent
+            "$method2 = 'save';\n"                             # 25
+            "$svc->$method2();\n"                              # 26 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".php", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 3, 4, 6, 7, 9, 10, 11, 12, 13):
+                self.assertIn(("DISP001", ln), by_key,
+                              f"DISP001 line {ln} missing")
+                self.assertEqual(by_key[("DISP001", ln)].severity, "high")
+            self.assertIn("$fn", by_key[("DISP001", 2)].taint)
+            self.assertIn("$method", by_key[("DISP001", 6)].taint)
+            self.assertIn("$varname", by_key[("DISP001", 9)].taint)
+            for ln in (14, 16, 17, 19, 20, 21, 22, 24, 26):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            # only DISP001 flags on the variable-variable line
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 9],
+                ["DISP001"])
+        finally:
+            os.unlink(path)
+
+    def test_assert001_php(self):
+        """ASSERT001 (issue #363): PHP assert() guarding auth / request
+        data fires; a real if/throw check, internal-invariant asserts,
+        assert_options(), and assert-shaped text in strings or comments
+        stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "assert($user->isAdmin());\n"                       # 1 ASSERT001
+            "assert($_GET['token'] === $expected);\n"          # 2 ASSERT001
+            "$token = $_GET['token'];\n"                        # 3
+            "assert($token === $expected);\n"                   # 4 ASSERT001
+            "assert($_POST['password'] === $stored);\n"         # 5 ASSERT001
+            "if (!$user->isAdmin()) {\n"                        # 6 silent
+            "    throw new ForbiddenException();\n"             # 7 silent
+            "}\n"                                               # 8 silent
+            "assert($count > 0);\n"                             # 9 silent
+            "assert(is_string($name));\n"                       # 10 silent
+            "// assert($user->isAdmin());\n"                    # 11 silent
+            "$s = \"assert($user->isAdmin())\";\n"             # 12 silent
+            "assert_options(ASSERT_ACTIVE, 1);\n"              # 13 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".php", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (1, 2, 4, 5):
+                self.assertIn(("ASSERT001", ln), by_key,
+                              f"ASSERT001 line {ln} missing")
+                self.assertEqual(by_key[("ASSERT001", ln)].severity,
+                                 "medium")
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 1],
+                ["ASSERT001"])
+            for ln in (9, 10, 11, 12, 13):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+        finally:
+            os.unlink(path)
+
     def test_ruby_pctq_strings(self):
         """Ruby %Q{} interpolated strings (issue #202): %Q with any
         delimiter is tracked as a formatted variable exactly like the
@@ -4488,6 +5347,202 @@ class TestFixtures(unittest.TestCase):
             finally:
                 os.unlink(path)
 
+    def test_taint_crosses_method_parameters_and_returns(self):
+        """Issue #387: interprocedural taint crosses method calls too.
+
+        A method parameter that every `obj.method(...)` call passes
+        tainted data is tainted inside the method (the receiver `self`
+        is skipped when mapping arguments), and a method returning
+        tainted data taints its callers' variables. A method also
+        called with clean data keeps its parameter clean, and the
+        issue's CMD002 examples upgrade from P2 to P1 with a taint
+        note, matching their plain-function twins."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "class A:\n"
+            "    def show(self, p):\n"
+            "        open(p)\n"
+            "\n"
+            "a = A()\n"
+            "a.show(input())\n"
+            "\n"
+            "class B:\n"
+            "    def getq(self):\n"
+            "        return input()\n"
+            "\n"
+            "b = B()\n"
+            "r = b.getq()\n"
+            "open(r)\n"
+            "\n"
+            "class C:\n"
+            "    def mixed(self, p):\n"
+            "        open(p)\n"
+            "\n"
+            "c = C()\n"
+            "c.mixed('a.txt')\n"
+            "c.mixed(input())\n"
+            "\n"
+            "class D:\n"
+            "    def clean(self, p):\n"
+            "        open(p)\n"
+            "\n"
+            "d = D()\n"
+            "d.clean('a.txt')\n"
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "PATH001"]
+            self.assertEqual(sorted(f.line for f in findings), [3, 14],
+                             "method param and method return must taint "
+                             "their callers' sinks (lines 3 and 14); a "
+                             "method also called with clean data stays "
+                             "silent (lines 18 and 26)")
+            self.assertIn("input", findings[0].taint,
+                          "taint note should name the original source")
+        finally:
+            os.unlink(path)
+        # The issue's CMD002 examples: P1 with a taint note, like the
+        # plain-function twins.
+        for src, line in [
+                ("import os, sys\n"
+                 "class A:\n"
+                 "    def run(self, cmd):\n"
+                 "        os.system(cmd)\n"
+                 "a = A()\n"
+                 "a.run(sys.argv[1])\n", 4),
+                ("import os, sys\n"
+                 "class A:\n"
+                 "    def get(self):\n"
+                 "        return sys.argv[1]\n"
+                 "a = A()\n"
+                 "x = a.get()\n"
+                 "os.system(x)\n", 7)]:
+            with tempfile.NamedTemporaryFile(
+                    suffix=".py", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = [f for f in loophalt.scan_file(path)
+                            if f.rule_id == "CMD002"]
+                self.assertEqual([f.line for f in findings], [line])
+                self.assertEqual(findings[0].priority_band(), "P1",
+                                 "method taint must upgrade CMD002 to P1")
+                self.assertIn("sys.argv", findings[0].taint)
+            finally:
+                os.unlink(path)
+
+    def test_taint_method_js_and_go_triggers(self):
+        """Issue #387: the JS class-method and Go receiver-method
+        triggers fire PATH001 with a taint note, for both parameter
+        flow and return-value flow — and the issue's CMD001/CMD003
+        examples upgrade to P1 like their plain-function twins."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cases = [
+            (".js",
+             "const fs = require('fs');\n"
+             "class A {\n"
+             "  show(p) {\n"
+             "    fs.readFile(p);\n"
+             "  }\n"
+             "}\n"
+             "const a = new A();\n"
+             "a.show(req.query.f);\n", [4]),
+            (".js",
+             "const fs = require('fs');\n"
+             "class B {\n"
+             "  getQ() {\n"
+             "    return req.query.q;\n"
+             "  }\n"
+             "}\n"
+             "const b = new B();\n"
+             "const q = b.getQ();\n"
+             "fs.readFile(q);\n", [9]),
+            (".go",
+             "package main\n"
+             "func (a A) Show(p string) {\n"
+             "\tos.ReadFile(p)\n"
+             "}\n"
+             "type A struct{}\n"
+             "func handler(w http.ResponseWriter, r *http.Request) {\n"
+             "\ta := A{}\n"
+             "\ta.Show(r.URL.Query().Get(\"f\"))\n"
+             "}\n", [3]),
+            (".go",
+             "package main\n"
+             "func (a A) GetQ(r *http.Request) string {\n"
+             "\treturn r.URL.Query().Get(\"f\")\n"
+             "}\n"
+             "type A struct{}\n"
+             "func handler(w http.ResponseWriter, r *http.Request) {\n"
+             "\ta := A{}\n"
+             "\tq := a.GetQ(r)\n"
+             "\tos.ReadFile(q)\n"
+             "}\n", [9]),
+        ]
+        for suffix, src, expected in cases:
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = [f for f in loophalt.scan_file(path)
+                            if f.rule_id == "PATH001"]
+                self.assertEqual(sorted(f.line for f in findings),
+                                 expected, f"{suffix} case:\n{src}")
+                self.assertTrue(all(f.taint for f in findings),
+                                "PATH001 from a method must carry a "
+                                "taint note")
+            finally:
+                os.unlink(path)
+        for suffix, src, rule, line, note in [
+                (".js",
+                 "const { exec } = require('child_process');\n"
+                 "class A {\n"
+                 "  run(cmd) { exec(cmd); }\n"
+                 "}\n"
+                 "const a = new A();\n"
+                 "a.run(process.argv[2]);\n",
+                 "CMD001", 3, "process.argv -> cmd -> exec"),
+                (".go",
+                 "package main\n"
+                 "\n"
+                 "import (\n"
+                 "\t\"os\"\n"
+                 "\t\"os/exec\"\n"
+                 ")\n"
+                 "\n"
+                 "type A struct{}\n"
+                 "\n"
+                 "func (a A) Run(cmd string) {\n"
+                 "\texec.Command(\"sh\", \"-c\", cmd)\n"
+                 "}\n"
+                 "\n"
+                 "func main() {\n"
+                 "\ta := A{}\n"
+                 "\ta.Run(os.Args[1])\n"
+                 "}\n",
+                 "CMD003", 11, "os.Args -> cmd -> exec.Command")]:
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                findings = [f for f in loophalt.scan_file(path)
+                            if f.rule_id == rule]
+                self.assertEqual([f.line for f in findings], [line],
+                                 f"{suffix} case:\n{src}")
+                self.assertEqual(findings[0].priority_band(), "P1",
+                                 "method taint must upgrade the sink to P1")
+                self.assertEqual(findings[0].taint, note)
+            finally:
+                os.unlink(path)
+
     def test_helper_param_does_not_erase_top_level_taint(self):
         """Issue #223 review: a helper parameter that shares a name with a
         tainted top-level variable must not clear that variable when the
@@ -4736,6 +5791,31 @@ class TestFixtures(unittest.TestCase):
                     self.assertEqual(proc.stderr.splitlines(), [
                         f"loophalt: warning: config {cfg}: ignoring "
                         f"unknown rule {rid} in disable" for rid in warnings])
+
+    def test_config_warns_on_unknown_top_level_keys(self):
+        """Issue #492: a typo'd top-level key in .loophalt.json warns on
+        stderr instead of being dropped silently; known keys stay quiet."""
+        with tempfile.TemporaryDirectory() as d:
+            app = os.path.join(d, "app.py")
+            cfg = os.path.join(d, ".loophalt.json")
+            with open(app, "w") as fh:
+                fh.write("x = 1\n")
+            with open(cfg, "w") as fh:
+                json.dump({"sevverity": {"SEC001": "critical"},
+                           "excludes": ["a.py"], "disable": ["SEC001"]}, fh)
+            proc, report = run_scan_full(app)
+            self.assertIsNotNone(report)
+            self.assertEqual(proc.stderr.splitlines(), [
+                f"loophalt: warning: config {cfg}: ignoring unknown key "
+                f'"{key}" (expected exclude, disable, severity, '
+                f"custom_rules)" for key in ("excludes", "sevverity")])
+            with open(cfg, "w") as fh:
+                json.dump({"severity": {"SEC001": "critical"},
+                           "exclude": ["a.py"], "disable": ["SEC001"],
+                           "custom_rules": []}, fh)
+            proc, report = run_scan_full(app)
+            self.assertIsNotNone(report)
+            self.assertEqual(proc.stderr, "")
 
     def test_custom_rules(self):
         """Issue #25: a `custom_rules` entry in .loophalt.json fires on
@@ -5666,8 +6746,13 @@ class TestFixtures(unittest.TestCase):
                                  "severity mapping is wrong")
                 self.assertTrue(vuln["name"].strip())
                 self.assertTrue(vuln["message"].strip())
-                # id is the stable hash of rule|path|snippet
-                key = "|".join((f["rule_id"], f["path"], f["snippet"]))
+                # id is the stable hash of rule|path|snippet, with
+                # the path root-relative to the working directory
+                # (issue #380): the scan runs from ROOT, so an
+                # absolute target still hashes its relative path
+                key = "|".join((f["rule_id"],
+                                os.path.relpath(f["path"], ROOT),
+                                f["snippet"]))
                 self.assertEqual(
                     vuln["id"],
                     hashlib.sha256(key.encode("utf-8")).hexdigest())
@@ -5725,6 +6810,47 @@ class TestFixtures(unittest.TestCase):
                 {v["location"]["start_line"]: v["id"]
                  for v in report2["vulnerabilities"]},
                 by_line)
+
+    def test_gitlab_ids_stable_across_path_spellings(self):
+        """GitLab vulnerability ids do not change with the path
+        spelling the scan was invoked with (issue #380): the same
+        file scanned by a relative, absolute or `./`-prefixed path
+        gets identical ids, and the relative spelling keeps the ids
+        it had before the fix (hash of rule|supplied path|snippet),
+        so existing GitLab-tracked vulnerabilities survive."""
+        rel = os.path.join("tests", "fixtures", "py_vuln.py")
+        target = os.path.join(FIX, "py_vuln.py")
+        code_rel, report_rel = scan_gitlab(rel)
+        code_abs, report_abs = scan_gitlab(target)
+        code_dot, report_dot = scan_gitlab("./" + rel)
+        self.assertEqual(code_rel, 1)
+        self.assertEqual(code_abs, 1)
+        self.assertEqual(code_dot, 1)
+        ids_rel = {v["id"] for v in report_rel["vulnerabilities"]}
+        ids_abs = {v["id"] for v in report_abs["vulnerabilities"]}
+        ids_dot = {v["id"] for v in report_dot["vulnerabilities"]}
+        self.assertEqual(len(ids_rel), len(report_rel["vulnerabilities"]),
+                         "relative-spelling ids are not unique")
+        self.assertEqual(ids_rel, ids_abs,
+                         "relative and absolute spellings give "
+                         "different GitLab ids")
+        self.assertEqual(ids_rel, ids_dot,
+                         "relative and ./-prefixed spellings give "
+                         "different GitLab ids")
+        # the relative spelling keeps its pre-fix ids: the id is the
+        # hash of rule|supplied path|snippet
+        _, findings = scan(rel)
+        by_key = {(f["rule_id"], f["path"], f["line"]): f
+                  for f in findings}
+        for vuln in report_rel["vulnerabilities"]:
+            loc = vuln["location"]
+            f = by_key[(vuln["identifiers"][0]["value"],
+                        loc["file"], loc["start_line"])]
+            key = "|".join((f["rule_id"], f["path"], f["snippet"]))
+            self.assertEqual(
+                vuln["id"],
+                hashlib.sha256(key.encode("utf-8")).hexdigest(),
+                "relative-spelling GitLab id changed")
 
     def test_gitlab_writer_accepts_one_shot_iterable(self):
         """write_gitlab materializes findings once: a generator
@@ -6549,13 +7675,16 @@ class TestCache(unittest.TestCase):
         text in strings/comments stays silent, distinct same-line
         sinks keep separate findings), and to 16 when %Q interpolated
         strings started counting as formatted strings (issue #202),
-        and to 17 when CMD003 learned literal-assigned command
+        and to 17 when DISP001 was ported to PHP (issue #360),
+        and to 18 when ASSERT001 was ported to PHP (issue #363),
+        and to 19 when CMD004 was extended to PHP backticks
+        (issue #482) and CMD003 learned literal-assigned command
         variables (issue #391); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 17,
-                         "CACHE_VERSION must be 17 after the #391 fix")
+        self.assertEqual(loophalt.CACHE_VERSION, 19,
+                         "CACHE_VERSION must be 19 after the CMD004 PHP backtick extension and the #391 fix")
         # The original guard pinned VERSION to the release current when
         # PR #112 landed; releases since then (1.3.0) legitimately move
         # VERSION, so assert its shape instead of a frozen value.
@@ -7163,6 +8292,67 @@ class TestShellCompletions(unittest.TestCase):
                          f"zsh -n failed: {proc.stderr}")
 
 
+class TestDocstringUsage(unittest.TestCase):
+    """The module docstring usage block must show a valid invocation
+    (issue #154).
+
+    `--severity` takes a single choice, so the docstring must never
+    advertise a comma-separated list (argparse rejects it with exit
+    code 2). The docstring and README examples must agree with the
+    choices `scan --help` reports.
+    """
+
+    def _docstring(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        return loophalt.__doc__ or ""
+
+    def _help_severity_choices(self):
+        proc = subprocess.run(
+            [sys.executable, SCANNER, "scan", "--help"],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 0,
+                         "loophalt scan --help must exit 0")
+        match = re.search(r"--severity \{([^}]+)\}", proc.stdout)
+        self.assertIsNotNone(match, "--help must list --severity choices")
+        return match.group(1).split(",")
+
+    def _assert_single_valid_choice(self, values, where):
+        choices = self._help_severity_choices()
+        self.assertTrue(values, f"{where} must show a --severity value")
+        for value in values:
+            self.assertNotIn(
+                ",", value,
+                f"{where} shows --severity {value!r}: a comma-separated "
+                "list is rejected by argparse")
+            self.assertIn(
+                value, choices,
+                f"{where} --severity {value!r} is not one of the "
+                f"--help choices {choices}")
+
+    def test_docstring_severity_is_a_single_valid_choice(self):
+        values = re.findall(r"--severity\s+([^\s\]]+)",
+                            self._docstring())
+        self._assert_single_valid_choice(values, "docstring usage block")
+
+    def test_readme_severity_examples_are_single_valid_choices(self):
+        with open(os.path.join(ROOT, "README.md"),
+                  encoding="utf-8") as fh:
+            readme = fh.read()
+        values = re.findall(r"--severity\s+([^\s`'\"]+)", readme)
+        self._assert_single_valid_choice(values, "README")
+
+    def test_severity_comma_list_is_rejected(self):
+        proc = subprocess.run(
+            [sys.executable, SCANNER, "scan", ".", "--severity",
+             "critical,high", "--no-color"],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 2,
+                         "a comma-separated --severity list must be "
+                         "rejected by argparse")
+        self.assertIn("invalid choice", proc.stderr)
+
+
 class TestVersionMetadata(unittest.TestCase):
     """The self-reported version must match the newest CHANGELOG release."""
 
@@ -7613,6 +8803,29 @@ class TestSSRFHttpClients(unittest.TestCase):
                          f"11 and 24 (selector receiver s.client) only, got "
                          f"lines {go_lines}")
 
+    def test_ruby_http_clients_flagged_only_when_dynamic(self):
+        rb_sample = (
+            "require 'open-uri'\n"
+            "require 'net/http'\n"
+            "\n"
+            "url = params[:url]\n"
+            "body = Net::HTTP.get(URI(url))\n"
+            "feed_body = URI.open(params[:feed]).read\n"
+            "resp = HTTParty.get(params[:endpoint])\n"
+            "RestClient.get(params[:url])\n"
+            "Faraday.get(\"https://api.example.com/#{params[:path]}\")\n"
+            "data = open(params[:feed])\n"
+            "Net::HTTP.post(URI(url), \"x=1\")\n"
+            "parsed = URI.parse(url).open.read\n"
+            "body2 = Net::HTTP.get(URI(\"https://api.example.com/status\"))\n"
+            "resp2 = HTTParty.get(\"https://api.example.com/v1/ping\")\n"
+            "# Net::HTTP.get(URI(url))\n"
+        )
+        rb_lines = self._ssrf_lines(rb_sample, ".rb")
+        self.assertEqual(rb_lines, [5, 6, 7, 8, 9, 10, 11, 12],
+                         f"Ruby SSRF sinks must fire on lines 5-12 only, "
+                         f"got lines {rb_lines}")
+
 
 class TestRuleExceptionDiagnostics(unittest.TestCase):
     """A crashing rule must not kill a scan, but must not be silent
@@ -7917,6 +9130,46 @@ class TestCWE(unittest.TestCase):
                              "HTML report must show an XSS CWE")
         finally:
             os.unlink(out)
+
+    def test_html_report_escapes_markup_in_snippets(self):
+        """Issue #373: a finding snippet carrying HTML markup must be
+        escaped in the HTML report, or the report itself becomes a
+        stored-XSS vector when opened in a browser."""
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "markup.js")
+            out = os.path.join(d, "report.html")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "const q = req.query.q;\n"
+                    "document.getElementById(\"x\").innerHTML = "
+                    "\"<img src=x&y onerror=alert(1)>\" + q;\n"
+                    "document.getElementById(\"y\").innerHTML = "
+                    "\"<script>alert(1)</script>\" + q;\n")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", target,
+                 "--html", out, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 1)
+            with open(out) as fh:
+                page = fh.read()
+            # Snippets are rendered escaped: angle brackets, quotes and
+            # ampersands become entities ...
+            self.assertIn(
+                "document.getElementById(&quot;x&quot;).innerHTML = "
+                "&quot;&lt;img src=x&amp;y "
+                "onerror=alert(1)&gt;&quot; + q;",
+                page)
+            self.assertIn(
+                "document.getElementById(&quot;y&quot;).innerHTML = "
+                "&quot;&lt;script&gt;alert(1)&lt;/script&gt;&quot; + q;",
+                page)
+            # ... and the raw markup never appears as a live tag, in any
+            # field (snippet, title, why/fix, taint line).
+            self.assertNotIn("<img src=x&y onerror=alert(1)>", page)
+            self.assertNotIn("<script>alert(1)</script>", page)
+            # The taint line is escaped too: "->" becomes "-&gt;".
+            self.assertIn("taint: req.query.q; -&gt; q -&gt; innerHTML",
+                          page)
 
     def test_gitlab_identifiers_carry_cwe(self):
         _code, report = scan_gitlab(os.path.join(FIX, "py_vuln.py"))
@@ -8840,6 +10093,89 @@ class TestSqliWrappedCall(unittest.TestCase):
                    ');\n')
         self.assertEqual(ids("js", safe_ph), [])
 
+
+
+class TestIssue141LongLines(unittest.TestCase):
+    """Issue #141: minified files (very long lines) must scan fast
+    without changing findings."""
+
+    def test_minified_bundle_findings(self):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        path = os.path.join(FIX, "js_minified_bundle.js")
+        self.assertLess(os.path.getsize(path), 1024 * 1024,
+                        "fixture must stay under the 1 MB default cap")
+        findings = loophalt.scan_file(path)
+        self.assertEqual(
+            sorted((f.rule_id, f.line) for f in findings),
+            [("EVAL001", 3), ("SQLI001", 3), ("XSS001", 3)],
+            "the planted sinks on the minified line must still fire, "
+            "and the perf work must not add or drop findings")
+
+    def test_required_literals_sound(self):
+        """The DNF pre-filter must pass whenever the regex matches."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cases = [
+            (r"\beval\s*\(", "eval(x)", True),
+            (r"\beval\s*\(", "evaluate(y)", False),
+            (r"(?i)(md5|createHash\s*\(\s*['\"]md5['\"]).{0,60}password|"
+             r"password.{0,60}(md5|createHash\s*\(\s*['\"]md5['\"])",
+             "x = md5(password)", True),
+            (r"(?i)(md5|createHash\s*\(\s*['\"]md5['\"]).{0,60}password|"
+             r"password.{0,60}(md5|createHash\s*\(\s*['\"]md5['\"])",
+             "x = sha256(password)", False),
+            (r"-----BEGIN (?:RSA )?PRIVATE KEY-----",
+             "-----BEGIN RSA PRIVATE KEY-----", True),
+            (r"-----BEGIN (?:RSA )?PRIVATE KEY-----",
+             "-----BEGIN PRIVATE KEY-----", True),
+            (r"(?<![\w.])https?\.(get|request)\s*\(",
+             "https.get('https://internal/api')", True),
+            (r"(?<![\w.])https?\.(get|request)\s*\(",
+             "http.request('https://internal/api')", True),
+            (r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|secret[_-]?key)"
+             r"\s*[:=]\s*['\"]([^'\"\s]{12,})['\"]",
+             "api_key = 'abcdefghijklmnop'", True),
+            (r"(?i)(?<![A-Za-z0-9])(api[_-]?key|apikey|secret[_-]?key)"
+             r"\s*[:=]\s*['\"]([^'\"\s]{12,})['\"]",
+             "api_key = os.environ['K']", False),
+            (r"(?<![=!<>])={2,3}(?![=])", "if (a == b) {", True),
+            (r"(?<![=!<>])={2,3}(?![=])", "a = b", False),
+            (r"ab+c", "abbbc", True),
+            (r"ab?c", "ac", True),
+            (r"foo{2,3}", "fooo", True),
+        ]
+        for pat, line, should_match in cases:
+            with self.subTest(pattern=pat, line=line):
+                self.assertEqual(re.search(pat, line) is not None,
+                                 should_match)
+                dnf, ci = loophalt._required_literals(pat)
+                if dnf is not None and should_match:
+                    self.assertTrue(
+                        loophalt._dnf_matches(
+                            line, dnf, ci, line.lower() if ci else None),
+                        f"DNF must pass when the regex matches: {pat!r}")
+
+    def test_strip_strings_tricky(self):
+        """_strip_strings keeps its exact output after the regex
+        rewrite (issue #141): quotes kept, contents dropped,
+        unterminated strings drop the rest of the text."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        cases = {
+            "x = 'it\\'s' + \"a\\\"b\" + `c\\`d`": "x = '' + \"\" + ``",
+            "a 'unterminated": "a '",
+            'a "unterminated \\" still': 'a "',
+            "'a' + 'b' trailing \\": "'' + '' trailing \\",
+            "ends with backslash \\": "ends with backslash \\",
+            '"abc\\': '"',
+            '"multi\nline\nstring" + x': '"" + x',
+            "'unterminated\nspanning\nlines": "'",
+            '"a\\\n b" + 1': '"" + 1',
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(loophalt._strip_strings(text), expected)
 
 
 if __name__ == "__main__":

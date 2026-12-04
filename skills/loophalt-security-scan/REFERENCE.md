@@ -60,7 +60,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | EVAL002 | CWE-95 | js |
 | EVAL003 | CWE-473 | php |
 | EVAL004 | CWE-95 | rb |
-| SSRF001 | CWE-918 | js,py,go,php |
+| SSRF001 | CWE-918 | js,py,go,php,rb |
 | AUTH001 | CWE-306 | js,py,go |
 | CORS001 | CWE-942 | js,py,go,php |
 | JWT001 | CWE-347 | js,py,php |
@@ -72,7 +72,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | NOSQL001 | CWE-943 | js,py,php,go |
 | XXE001 | CWE-611 | py,php |
 | REDIR001 | CWE-601 | js,py,go,php |
-| ZIP001 | CWE-22 | js,py,php,go |
+| ZIP001 | CWE-22 | js,py,php,go,rb |
 | CSRF001 | CWE-352 | js,py,go |
 | UPL001 | CWE-434 | js,py,php |
 | REDOS001 | CWE-1333 | js,py,go,php |
@@ -82,7 +82,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CRY005 | CWE-327 | js,py,php,go |
 | LOG001 | CWE-532 | js,py,go,php |
 | LDAP001 | CWE-90 | js,py,php |
-| HDR001 | CWE-693 | js,py,go |
+| HDR001 | CWE-693 | js,py,go,php |
 | SSTI001 | CWE-1336 | js,py,go,php |
 | COOKIE001 | CWE-614 | js,py,php |
 | RAND004 | CWE-338 | php |
