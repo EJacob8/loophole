@@ -146,6 +146,13 @@ def log_attempt(token):
     app.logger.info("login token: " + token)  # LOG001
 
 
+# --- Issue #572: LOG002 log injection via unsanitised user input ---
+def log_login_attempt(request):
+    username = request.form["username"]  # tainted
+    logging.info("Login attempt for user: " + username)  # LOG002 (concatenation)
+    logging.info(f"Login attempt for user: {username}")  # LOG002 (f-string)
+
+
 def ldap_lookup(user):
     return conn.search_s('dc=example,dc=com', ldap.SCOPE_SUBTREE, "(uid=" + user + ")")  # LDAP001
 

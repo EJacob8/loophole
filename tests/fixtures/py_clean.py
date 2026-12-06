@@ -1,4 +1,5 @@
 # Fixture: clean Python — the scanner must report ZERO findings here.
+import logging
 import os
 import shlex
 import subprocess
@@ -175,6 +176,19 @@ safe_markup = Markup("<b>static</b>")  # XSS006-safe: literal string
 def show_name_safe(request):
     name = request.args.get('name')
     return mark_safe(escape(name))  # XSS006-safe: escaped before mark_safe
+
+
+# --- Issue #572: LOG002-safe log shapes — %-args, structured field,
+# sanitised value and allowlist-validated value stay silent ---
+def log_login_safe(request):
+    username = request.form["username"]
+    logging.info("Login attempt for user: %s", username)  # LOG002-safe: %-args
+    logging.info("login", extra={"user": username})  # LOG002-safe: structured field
+    safe = username.replace("\n", "")
+    logging.info("Login attempt for user: " + safe)  # LOG002-safe: sanitised
+    if not re.match(r"^[a-z0-9_]+$", username):
+        raise ValueError("bad username")
+    logging.info("Login attempt for user: " + username)  # LOG002-safe: validated
 
 
 def tpl_safe(request):

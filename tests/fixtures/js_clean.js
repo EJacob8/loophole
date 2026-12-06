@@ -89,6 +89,16 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/; // REDOS001-safe
 
 console.log('server started'); // LOG001-safe: no sensitive values
 
+// Issue #572: LOG002-safe log shapes — %-args, sanitised and validated.
+function logLoginSafe(req) {
+  const loginName = req.query.username; // tainted
+  console.log('Login attempt for user: %s', loginName); // LOG002-safe: %-args
+  const loginSafe = loginName.replace(/\n/g, '');
+  console.log('Login attempt for user: ' + loginSafe); // LOG002-safe: sanitised
+  if (!/^[a-z0-9_]+$/.test(loginName)) { throw new Error('bad username'); }
+  console.log('Login attempt for user: ' + loginName); // LOG002-safe: validated
+}
+
 // Static code construction — plain literals, must NOT flag (EVAL002/XSS002-safe)
 const staticFn = new Function('return 1 + 1');
 document.write('<p>hello</p>');

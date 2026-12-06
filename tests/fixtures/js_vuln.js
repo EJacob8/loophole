@@ -106,6 +106,11 @@ function debugLogin(password) {
   console.log('login attempt for', password); // LOG001
 }
 
+// Issue #572: LOG002 log injection via unsanitised user input.
+const loginName = req.query.username; // tainted
+console.log('Login attempt for user: ' + loginName); // LOG002 (concatenation)
+console.log(`Login attempt for user: ${loginName}`); // LOG002 (template literal)
+
 const AdmZip = require('adm-zip');
 new AdmZip('up.zip').extractAllTo('/tmp/out', true); // ZIP001
 
