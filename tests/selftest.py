@@ -345,7 +345,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -449,7 +449,7 @@ PINNED_MATRIX = {
     ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "php"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
-    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"),
+    ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
@@ -1432,8 +1432,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 122, "SARIF should list all 122 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 122,
+        self.assertEqual(len(rules), 123, "SARIF should list all 123 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 123,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1739,7 +1739,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 122)
+        self.assertEqual(len(rules), 123)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2148,7 +2148,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("122 rules total", proc.stdout)
+        self.assertIn("123 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2489,8 +2489,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 122,
-                         "--rules should list 122 rule IDs")
+        self.assertEqual(len(ids), 123,
+                         "--rules should list 123 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -15069,6 +15069,56 @@ class TestIssue723Lib001(unittest.TestCase):
         ):
             self.assertEqual(self._scan_py(code), [],
                              "expected no LIB001 for:\n" + code)
+
+
+class TestIssue722Plg001(unittest.TestCase):
+    """plugin.Open() runs a shared object's init() functions immediately,
+    so a plugin path that comes from the request is native code
+    execution; a fixed, literal path is a normal deployment detail
+    (issue #722)."""
+
+    @staticmethod
+    def _scan_go(code):
+        with tempfile.NamedTemporaryFile(suffix=".go", mode="w",
+                                         delete=False) as tmp:
+            tmp.write("package main\n\n" + code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f for f in findings if f["rule_id"] == "PLG001"]
+
+    def test_user_controlled_plugin_paths_flag_high(self):
+        for code in (
+            'func f(r *http.Request) {\n'
+            '\tp, _ := plugin.Open(r.URL.Query().Get("mod"))\n'
+            '\t_ = p\n}\n',
+            'func f() {\n\tname := os.Args[1]\n'
+            '\tp, _ := plugin.Open(name)\n\t_ = p\n}\n',
+            'func f(r *http.Request) {\n'
+            '\tp, _ := plugin.Open("/opt/plugins/" + r.FormValue("mod"))\n'
+            '\t_ = p\n}\n',
+            'func f(r *http.Request) {\n'
+            '\tp, _ := plugin.Open(fmt.Sprintf("/opt/%s.so", '
+            'r.FormValue("mod")))\n\t_ = p\n}\n',
+        ):
+            hits = self._scan_go(code)
+            self.assertEqual(len(hits), 1,
+                             "expected one PLG001 for:\n" + code)
+            self.assertEqual(hits[0]["severity"], "high")
+            self.assertEqual(hits[0]["cwe"], "CWE-829")
+
+    def test_literal_plugin_paths_stay_silent(self):
+        for code in (
+            'func f() {\n'
+            '\tp, _ := plugin.Open("/usr/lib/app/plugins/auth.so")\n'
+            '\t_ = p\n}\n',
+            'func f(path string) {\n'
+            '\tp, _ := plugin.Open(path)\n\t_ = p\n}\n',
+        ):
+            self.assertEqual(self._scan_go(code), [],
+                             "expected no PLG001 for:\n" + code)
 
 
 if __name__ == "__main__":
