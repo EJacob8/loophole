@@ -7072,6 +7072,85 @@ def rule_EVAL008(ctx):
     return out
 
 
+# ctypes loads a shared library and runs its initialisers, so a
+# user-controlled path is native code execution (issue #723). The
+# dynamic-argument test mirrors EVAL006: a bare literal path is fine,
+# anything interpolated, concatenated or tainted fires.
+_LIB001_SINKS = [
+    ("ctypes.CDLL", r"ctypes\s*\.\s*CDLL"),
+    ("ctypes.WinDLL", r"ctypes\s*\.\s*WinDLL"),
+    ("ctypes.cdll.LoadLibrary",
+     r"ctypes\s*\.\s*(?:cdll|windll|oledll)\s*\.\s*LoadLibrary"),
+    ("cdll.LoadLibrary", r"(?<![\w.])cdll\s*\.\s*LoadLibrary"),
+]
+
+
+def _lib001_dynamic(first, ctx, lineno):
+    """(taint_var, taint_src) for a run-time-chosen library path, else
+    (None, None).
+
+    A bare string literal is a fixed path; f-strings, %-formatting,
+    .format(), concatenation and a tainted value all mean the path is
+    chosen at run time (issue #723).
+    """
+    if is_string_literal(first) or is_single_string_literal(first):
+        return None, None
+    taint_var, taint_src = ctx.flow(first, lineno)
+    dynamic = (
+        re.match(r"""f['"]""", first) is not None
+        or re.search(r"""['"]\s*%\s*(\(|\w)""", first) is not None
+        or ".format(" in first
+        or re.search(r"""['"]\s*\+\s*|\+\s*['"]""", first) is not None
+        or first in ctx.formatted_at(lineno)
+    )
+    if not (dynamic or taint_var or taint_src):
+        return None, None
+    return taint_var, taint_src
+
+
+def rule_LIB001(ctx):
+    """Native library loaded from a user-controlled path (Python)."""
+    out = []
+    sinks = list(_LIB001_SINKS)
+    # `from ctypes import CDLL` puts the sink in the module namespace,
+    # where the qualified patterns above never see it. The bare forms
+    # are only added when that import exists, so an unrelated CDLL(...)
+    # call in some other code base stays silent.
+    if any(re.search(r"from\s+ctypes\s+import\b", line)
+           for line in ctx.lines):
+        sinks.append(("CDLL", r"(?<![\w.])CDLL"))
+        sinks.append(("LoadLibrary", r"(?<![\w.])LoadLibrary"))
+    for i, line in enumerate(ctx.lines, 1):
+        for name, pat in sinks:
+            if not _gated_search(pat + r"\s*\(", line):
+                continue
+            args = call_args(line, pat)
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            first = first.strip()
+            if not first:
+                continue
+            taint_var, taint_src = _lib001_dynamic(first, ctx, i)
+            if taint_var is None and taint_src is None:
+                continue
+            out.append(ctx.hit(
+                "LIB001", "high",
+                "Native library loaded from a user-controlled path (Python)",
+                i,
+                "ctypes.CDLL() / CDLL.LoadLibrary() load a shared library "
+                "and run its initialisers with the process's privileges — a "
+                "path the user controls is arbitrary native code execution, "
+                "the same risk class as an unsafe deserializer.",
+                "Load only libraries from a fixed, allowlisted directory: "
+                "resolve the requested name against a hardcoded list and "
+                "reject anything else.",
+                taint=_taint_note(taint_var, taint_src, name)))
+    return out
+
+
 def rule_EVAL002(ctx):
     """new Function() with dynamic input (JS/TS)."""
     out = []
@@ -15874,6 +15953,7 @@ RULES = [
     ("EVAL005", ("js",), rule_EVAL005),
     ("EVAL006", ("py",), rule_EVAL006),
     ("EVAL008", ("js",), rule_EVAL008),
+    ("LIB001", ("py",), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs"), rule_AUTH001),
@@ -16027,6 +16107,9 @@ RULE_CWE = {
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
     "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL005": "CWE-95", "EVAL006": "CWE-706", "EVAL008": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
+    # Native library loaded from a user-controlled path (CWE-829:
+    # inclusion of functionality from an untrusted control sphere).
+    "LIB001": "CWE-829",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
