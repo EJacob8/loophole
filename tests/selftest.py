@@ -280,6 +280,8 @@ def validate_sarif(sarif, testcase):
 # rule -> fixtures that must trigger it (subset assertion: each listed rule
 # must appear at least once in the fixture's findings)
 EXPECTED = {
+    "py_concat_vuln.py": {"CMD002", "PATH001", "SSRF001"},
+    "php_concat_vuln.php": {"CMD004"},
     "js_vuln.js": {"SEC006", "EXC001", "SEC001", "SEC002", "SQLI001", "AUTH001", "XSS001", "XSS002", "XSS003", "CRY004",
                    "CMD001", "EVAL001", "EVAL002", "JWT001", "CORS001", "TLS001",
                    "ERR001", "RAND001", "SSRF001",
@@ -348,7 +350,8 @@ EXPECTED = {
 # Same rules must fire for the alternate extensions as for their .php counterpart.
 EXPECTED["php_vuln.phtml"] = EXPECTED["php_vuln.php"]
 
-CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
+CLEAN = ["py_concat_clean.py", "php_concat_clean.php",
+         "js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_clean.py", "go_clean.go",
          "php_clean.php", "all_clean.js", "v2_clean.js", "v2_clean.py",
          "v2_clean.php", "v2_clean.go", "mktemp_clean.py",
          "go_text_template_clean.go", "ruby_clean.rb", "ruby_clean.erb",
@@ -10307,12 +10310,14 @@ class TestCache(unittest.TestCase):
         when DBG001 was ported to Ruby (issue #295), and to 44 when
         AUTH001 was ported to Ruby (issue #355), and to 45 when
         LOG002 was added for log injection (issue #572), and to 46 when
-        HDR002 was added for weak security-header values (issue #478); the
-        version-3 rejection behaviour is unchanged."""
+        HDR002 was added for weak security-header values (issue #478), and
+        to 47 for concatenation and shell-quoting fixes (issues #724/#725);
+        the version-3 rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 46,
-                         "CACHE_VERSION must be 46 after HDR002 "
+        self.assertEqual(loophalt.CACHE_VERSION, 47,
+                         "CACHE_VERSION must be 47 after concatenation fixes "
+                         "(issues #724/#725) on top of HDR002 "
                          "(issue #478) landed on top of LOG002 (issue #572) landed on top of the AUTH001 Ruby "
                          "port (issue #355) landed on top of the DBG001 Ruby "
                          "port (issue #295) landed on top of taint flowing "
@@ -13779,6 +13784,99 @@ class TestNosqlRust(unittest.TestCase):
             "}\n"
         )
         self.assertEqual(self._scan_rs(non_mongo), [])
+
+
+class TestIssues724725ConcatSinks(unittest.TestCase):
+    """Trailing literals must not hide taint or break shell-quote proofs."""
+
+    def test_vulnerable_python_concatenations(self):
+        _code, findings = scan(os.path.join(FIX, "py_concat_vuln.py"))
+        expected = {"CMD002": {4, 5, 6, 7},
+                    "PATH001": {8, 9, 10, 14},
+                    "SSRF001": {11, 12, 13, 15}}
+        for rule, lines in expected.items():
+            with self.subTest(rule=rule):
+                hits = [f for f in findings if f["rule_id"] == rule]
+                self.assertEqual({f["line"] for f in hits}, lines)
+                self.assertTrue(all(f.get("taint_flow") for f in hits
+                                    if f["line"] not in {14, 15}))
+        partial = next(f for f in findings
+                       if f["rule_id"] == "CMD002" and f["line"] == 7)
+        self.assertEqual(partial["taint_flow"], "sys.argv[1] -> system")
+
+    def test_vulnerable_php_concatenations(self):
+        _code, findings = scan(os.path.join(FIX, "php_concat_vuln.php"))
+        hits = [f for f in findings if f["rule_id"] == "CMD004"]
+        self.assertEqual({f["line"] for f in hits}, {4, 5, 6, 7})
+        partial = next(f for f in hits if f["line"] == 7)
+        self.assertIn("$user -> system()", partial["taint_flow"])
+
+    def test_literal_and_fully_quoted_commands_stay_silent(self):
+        for name in ("py_concat_clean.py", "php_concat_clean.php"):
+            with self.subTest(name=name):
+                _code, findings = scan(os.path.join(FIX, name))
+                self.assertFalse([f for f in findings if f["rule_id"] in
+                                  {"CMD002", "CMD004", "PATH001", "SSRF001"}])
+
+    def test_overwrite_and_other_scope_do_not_sanitize(self):
+        cases = [
+            ("overwrite.py", "import os, sys, shlex\n"
+             "user = sys.argv[1]\nsafe = shlex.quote(user)\n"
+             "safe = user\nos.system('ls ' + safe)\n", "CMD002"),
+            ("scope.py", "import os, sys, shlex\n"
+             "def first():\n    safe = shlex.quote(sys.argv[1])\n"
+             "def second(safe):\n    os.system('ls ' + safe)\n", "CMD002"),
+            ("scope.php", "<?php\nfunction first() {\n"
+             "    $safe = escapeshellarg($_GET['q']);\n}\n"
+             "function second($safe) {\n    system('ls ' . $safe);\n}\n",
+             "CMD004"),
+            ("walrus.py", "import os, sys, shlex\n"
+             "safe = shlex.quote(sys.argv[1])\n"
+             'f"{(safe := sys.argv[2])}"\n'
+             "os.system('ls ' + safe)\n", "CMD002"),
+            ("overwrite.php", "<?php\n$user = $_GET['q'];\n"
+             "$safe = escapeshellarg($user);\n$safe = $user;\n"
+             "system('ls ' . $safe);\n", "CMD004"),
+            ("interpolated.php", '<?php\n$user = $_GET["q"];\n'
+             '$safe = "$user";\nsystem("ls " . $safe);\n', "CMD004"),
+            ("conditional.php", "<?php\n$safe = $_GET['raw'];\n"
+             "if ($ready)\n// still conditional\n"
+             "    $safe = escapeshellarg($_GET['q']);\n"
+             "system('ls ' . $safe);\n", "CMD004"),
+            ("inline_comment.php", "<?php\n$safe = $_GET['raw'];\n"
+             "if ($ready) // not a statement;\n"
+             "    $safe = escapeshellarg($_GET['q']);\n"
+             "system('ls ' . $safe);\n", "CMD004"),
+            ("same_line.py", "import os, sys, shlex\n"
+             "user = sys.argv[1]\nsafe = shlex.quote(user)\n"
+             "safe = user; os.system('ls ' + safe)\n", "CMD002"),
+            ("lambda.py", "import os, sys, shlex\n"
+             "safe = shlex.quote(sys.argv[1])\n"
+             "fn = lambda safe: os.system('ls ' + safe)\n", "CMD002"),
+            ("same_line.php", "<?php\n$user = $_GET['q'];\n"
+             "$safe = escapeshellarg($user);\n"
+             "$safe = $user; system('ls ' . $safe);\n", "CMD004"),
+            ("multiline.php", "<?php\n$user = $_GET['q'];\n"
+             "$raw = $_GET['raw'];\n$safe = escapeshellarg(\n"
+             "    $user\n) . $raw;\nsystem('ls ' . $safe);\n", "CMD004"),
+            ("rhs_quote.py", "import os, sys, shlex\n"
+             "user = sys.argv[1]\n"
+             'safe = "\'" + shlex.quote(user) + "\'"\n'
+             "os.system('ls ' + safe)\n", "CMD002"),
+            ("rhs_quote.php", '<?php\n$user = $_GET["q"];\n'
+             '$safe = "\'" . escapeshellarg($user) . "\'";\n'
+             "system('ls ' . $safe);\n", "CMD004"),
+            ("nested_quote.py", "import os, sys, shlex\n"
+             "safe = shlex.quote(sys.argv[1])\n"
+             'os.system("ls \'" + safe + "\'")\n', "CMD002"),
+        ]
+        for name, body, rule in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, name)
+                with open(path, "w") as fh:
+                    fh.write(body)
+                _code, findings = scan(path)
+                self.assertIn(rule, rule_ids(findings))
 
 
 if __name__ == "__main__":

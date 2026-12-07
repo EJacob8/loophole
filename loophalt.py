@@ -148,7 +148,9 @@ VERSION = "1.4.0"
 # v46: HDR002 is a new rule for security headers set with weak values
 # (issue #478), so previously silent weak HSTS/CSP/X-Frame-Options
 # values are now reported and caches need rescanning.
-CACHE_VERSION = 46
+# v47: concatenated literals no longer hide dynamic command/path/URL
+# input, and command rules retain local shell-quoting proofs (#724/#725).
+CACHE_VERSION = 47
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -331,6 +333,32 @@ def is_single_string_literal(arg):
     code = re.sub(r'`[^`]*`', '``', code)
     code = re.sub(r"'(?:\\.|[^'\\])*'", "''", code)
     return not code.strip(" \t\"'`")
+
+
+def _fixed_string_expression(expr, lang):
+    """Only literal strings joined by the language's concatenation operator.
+
+    Unlike the loose starts/ends-with-quote check, this accounts for every
+    character outside literals. Keep interpolation dynamic, including PHP's
+    bare $var form and Ruby's #{...} form.
+    """
+    operator = "." if lang == "php" else "+"
+    end = 0
+    found = False
+    for match in _STR_LIT.finditer(expr):
+        between = expr[end:match.start()].strip()
+        if between != (operator if found else ""):
+            return False
+        token = match.group()
+        if not is_string_literal(token):
+            return False
+        if lang == "php" and token.startswith('"') and "$" in token:
+            return False
+        if lang == "rb" and _rb_interp_present(token):
+            return False
+        found = True
+        end = match.end()
+    return found and not expr[end:].strip()
 
 
 def _is_constant_payload(arg):
@@ -4851,7 +4879,7 @@ CMD_FIX = ("Avoid shells entirely: use execFile/spawn with an argument array "
 def _cmd_dynamic(args, tainted):
     if args is None:
         return False, None
-    if is_string_literal(args):
+    if _fixed_string_expression(args, "py"):
         return False, None
     taint_var = tainted_in_call(args, tainted)
     # variable / concat / interpolation present
@@ -4986,6 +5014,130 @@ def _py_var_shell_safe(ctx, var, upto):
     return _py_args_literal_only(cleaned)
 
 
+def _shell_local_assignment(ctx, var, upto):
+    """A prior assignment in this straight-line block, never another scope.
+
+    An intervening write, uncertain use, or control-flow boundary makes
+    the proof uncertain. This is deliberately stricter than global taint:
+    the exemption must not borrow a same-named variable from another function
+    or a conditional assignment that might not execute.
+    """
+    def py_binds(line):
+        try:
+            tree = ast.parse(line.strip())
+        except SyntaxError:
+            return True  # e.g. a multiline statement we cannot prove
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Name) and node.id == var
+                    and isinstance(node.ctx, (ast.Store, ast.Del))):
+                return True
+            if isinstance(node, ast.arg) and node.arg == var:
+                return True
+            if (isinstance(node, (ast.Global, ast.Nonlocal))
+                    and var in node.names):
+                return True
+            if (isinstance(node, ast.alias)
+                    and (node.asname or node.name.split(".")[0]) == var):
+                return True
+            if isinstance(node, ast.ExceptHandler) and node.name == var:
+                return True
+        return False
+
+    current = ctx.lines[upto - 1]
+    if ctx.lang == "py":
+        if py_binds(current):
+            return None
+    else:
+        code = _STR_LIT.sub('""', current)
+        if (any(ch in code for ch in "{}") or code.count(";") != 1
+                or not re.match(
+                    r"\s*(?:return\s+|\$[A-Za-z_]\w*\s*=\s*)?"
+                    r"(?:exec|system|shell_exec|passthru|popen|proc_open)\s*\(",
+                    code)):
+            return None  # no earlier same-line write/call may alter the value
+    level = _indent(current)
+    name = re.compile(r"(?<![\w$])" + re.escape(var) + r"(?!\w)")
+    assignment = re.compile(r"\s*" + re.escape(var)
+                            + r"\s*=(?!=)\s*(.+?)\s*$")
+    for idx in range(upto - 2, -1, -1):
+        line = ctx.lines[idx]
+        if not line.strip() or line.lstrip().startswith(("#", "//")):
+            continue
+        code = _STR_LIT.sub('""', line)
+        if ctx.lang == "py":
+            if _indent(line) != level or re.match(
+                    r"\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|"
+                    r"try|except|finally|with|match|case)\b", code):
+                return None
+        elif "{" in code or "}" in code:
+            return None
+        match = assignment.fullmatch(line)
+        if match:
+            if ctx.lang == "py":
+                try:
+                    ast.parse(line.strip())
+                except SyntaxError:
+                    return None
+            # PHP also allows an unbraced control header on the prior line.
+            if ctx.lang == "php":
+                plain = _STR_LIT.sub("", match.group(1))
+                if (not plain.rstrip().endswith(";")
+                        or re.search(r"[\"'`]", plain)
+                        or any(plain.count(a) != plain.count(b)
+                               for a, b in (("(", ")"), ("[", "]"), ("{", "}")))):
+                    return None  # an incomplete RHS is not a sanitizer proof
+                prior = idx - 1
+                while prior >= 0 and (not ctx.lines[prior].strip()
+                                      or ctx.lines[prior].lstrip().startswith(
+                                          ("#", "//"))):
+                    prior -= 1
+                if prior >= 0:
+                    prior_code = _strip_line_comment(
+                        ctx.lines[prior], ("//", "#"), "php")
+                    if not prior_code.rstrip().endswith((";", "{", "}", "<?php")):
+                        return None
+            return match.group(1)
+        if ctx.lang == "py":
+            if py_binds(line):
+                return None
+        elif name.search(code) and not re.fullmatch(
+                r"\s*(?:system|exec|shell_exec|passthru)\s*"
+                r"\([^(),;=&]*\)\s*;\s*", code):
+            # Unknown PHP calls may take the variable by reference;
+            # a simple shell sink with one input argument does not.
+            return None
+    return None
+
+
+def _strip_shell_safe_vars(ctx, expr, upto):
+    """Mask locally quoted variables only while judging a shell command.
+
+    Leave quoted text intact. In particular, a shell-quoted value inserted
+    inside additional shell quotes is not necessarily safe, so do not extend
+    the exemption to such concatenations.
+    """
+    def quoted_context(value):
+        return any(any(ch in m.group()[1:-1] for ch in "\"'\\`$")
+                   for m in _STR_LIT.finditer(value))
+
+    if quoted_context(expr):
+        return expr
+    ident = r"\$[A-Za-z_]\w*" if ctx.lang == "php" else r"[A-Za-z_]\w*"
+    tokens = re.compile(_STR_LIT.pattern + "|(?P<var>" + ident + ")")
+    proof = _php_var_shell_safe if ctx.lang == "php" else _py_var_shell_safe
+    strip_calls = (_strip_php_shell_sanitizers if ctx.lang == "php"
+                   else _strip_py_shell_sanitizers)
+
+    def replace(match):
+        var = match.group("var")
+        rhs = _shell_local_assignment(ctx, var, upto) if var else None
+        if (rhs is not None and not quoted_context(strip_calls(rhs))
+                and proof(ctx, var, upto)):
+            return "''"
+        return match.group()
+
+    return tokens.sub(replace, expr)
+
 def rule_CMD002(ctx):
     """Python os.system / shell=True with dynamic command."""
     out = []
@@ -5004,7 +5156,8 @@ def rule_CMD002(ctx):
                 # (issue #263). Judge taint on the cleaned arguments so a
                 # partially sanitised command still names the tainted part.
                 clean_args = _strip_py_shell_sanitizers(args)
-                if clean_args != args and _py_args_literal_only(clean_args):
+                clean_args = _strip_shell_safe_vars(ctx, clean_args, i)
+                if _py_args_literal_only(clean_args):
                     continue  # fully sanitised: nothing dynamic left
                 first = _first_arg(clean_args).strip()
                 bare = re.fullmatch(r"([A-Za-z_]\w*)", first)
@@ -5369,6 +5522,9 @@ def _php_var_shell_safe(ctx, var, upto):
     if rhs is None:
         return False
     cleaned = _strip_php_shell_sanitizers(rhs)
+    if any(m.group().startswith('"') and "$" in m.group()
+           for m in _STR_LIT.finditer(cleaned)):
+        return False  # PHP interpolates variables inside double quotes.
     cleaned = re.sub(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"", "", cleaned)
     cleaned = cleaned.replace(".", " ").strip().rstrip(";").strip()
     return cleaned == "" or cleaned.isdigit()
@@ -5467,11 +5623,18 @@ def rule_CMD004(ctx):
         if not m:
             continue
         args = call_args(line, r"(?i)\b" + m.group(1))
-        if args is None or is_string_literal(args):
+        if args is None or _fixed_string_expression(args, "php"):
             continue
         # escapeshellarg()/escapeshellcmd() sanitise what they wrap, so
         # strip those calls before judging the arguments (issue #263).
         clean_args = _strip_php_shell_sanitizers(args)
+        masked = _strip_shell_safe_vars(ctx, clean_args, i)
+        if _fixed_string_expression(masked, "php"):
+            continue
+        # Preserve unknown transformations; prefer an unsanitized variable
+        # for the trace when a partially sanitized command still has one.
+        if "$" in masked:
+            clean_args = masked
         bare = re.fullmatch(r"\s*(\$[A-Za-z_]\w*)\s*", clean_args)
         if bare and _php_var_shell_safe(ctx, bare.group(1), i):
             continue
@@ -5911,7 +6074,8 @@ def rule_PATH001(ctx):
                     parts = _split_top_level_args(args) if args else []
                     args = (parts[1].strip()
                             if len(parts) > 1 else None)
-            if args is None or is_string_literal(args):
+            if args is None or _fixed_string_expression(
+                    _first_arg(args), ctx.lang):
                 continue
             taint_var, taint_src = ctx.flow(args, i)
             dynamic = (taint_var is not None or taint_src is not None
@@ -7341,8 +7505,7 @@ def rule_SSRF001(ctx):
             args = call_args(line, re.escape(fname))
             if args is None:
                 continue
-            if is_string_literal(args) and not (
-                    ctx.lang == "rb" and _rb_interp_present(args)):
+            if _fixed_string_expression(_first_arg(args), ctx.lang):
                 # A double-quoted string only counts as a fixed literal
                 # when it has no live #{...}: "https://x/#{params[:id]}"
                 # is dynamic, not fixed.
