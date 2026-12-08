@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -421,7 +421,7 @@ PINNED_MATRIX = {
     ("SEC003", "docker"), ("SEC004", "tf"), ("SEC004", "yaml"), ("SEC004", "docker"),
     ("SEC005", "tf"), ("SEC005", "yaml"), ("SEC005", "docker"), ("SEC006", "tf"),
     ("SEC006", "yaml"), ("SEC006", "docker"),
-    ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"),
+    ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
     ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
@@ -3478,6 +3478,110 @@ class TestFixtures(unittest.TestCase):
                 f"AUTH001 hit lines {got}, want {want}:\n{source}")
             for hit in hits:
                 self.assertEqual(hit["severity"], "medium")
+
+    def test_auth001_rs(self):
+        """Issue #775: AUTH001 Rust port — an axum / actix-web route
+        under a sensitive path fires (medium) when no auth middleware
+        covers it: the issue's ``Router::route`` case, chained
+        ``.route`` calls, a nested router mounted under /admin, an
+        actix scope and a ``web::resource``. The same route stays
+        silent under an auth layer (chained after or before the route,
+        on the method router, on the router variable, or as a trailing
+        router layer), under an actix ``.wrap``, and on a public path;
+        a trailing comment naming auth is not middleware."""
+        # (source, AUTH001 hit lines; [] = silent)
+        cases = [
+            # the issue's reproduction: unprotected route fires, the
+            # same route under an auth layer stays silent
+            ("use axum::{Router, routing::get};\n"
+             "async fn list_users() {}\n"
+             "fn main() {\n"
+             "    let _a = Router::new().route(\"/admin/users\", get(list_users));\n"
+             "    let _b = Router::new().route(\"/admin/users\", get(list_users)).layer(AuthLayer);\n"
+             "}\n",
+             [4]),
+            # layer before the route, on the method router, and on the
+            # router variable all cover the route
+            ("use axum::{Router, routing::get};\n"
+             "async fn list_users() {}\n"
+             "fn main() {\n"
+             "    let _a = Router::new().layer(AuthLayer).route(\"/admin/users\", get(list_users));\n"
+             "    let _b = Router::new().route(\"/admin/users\", get(list_users).layer(AuthLayer));\n"
+             "    let app = Router::new().route(\"/admin/users\", get(list_users));\n"
+             "    let _c = app.layer(AuthLayer);\n"
+             "}\n",
+             []),
+            # multi-line chain: a trailing router layer covers every
+            # route, a per-route layer covers only its own route
+            ("use axum::{Router, routing::get};\n"
+             "async fn list_users() {}\n"
+             "async fn settings() {}\n"
+             "async fn audit() {}\n"
+             "fn main() {\n"
+             "    let _a = Router::new()\n"
+             "        .route(\"/admin/users\", get(list_users))\n"
+             "        .route(\"/admin/settings\", get(settings))\n"
+             "        .layer(AuthLayer);\n"
+             "    let _b = Router::new()\n"
+             "        .route(\"/admin/users\", get(list_users))\n"
+             "        .route(\"/admin/audit\", get(audit).layer(AuthLayer));\n"
+             "}\n",
+             [11]),
+            # a nested router mounted under /admin: the inner route
+            # fires on its own line; a public route stays silent
+            ("use axum::{Router, routing::get};\n"
+             "async fn list_users() {}\n"
+             "fn main() {\n"
+             "    let admin_routes = Router::new().route(\"/users\", get(list_users));\n"
+             "    let _a = Router::new().nest(\"/admin\", admin_routes);\n"
+             "    let _b = Router::new().route(\"/home\", get(list_users));\n"
+             "}\n",
+             [4]),
+            # actix: a scope route fires, a wrapped scope stays silent
+            ("async fn list_users() {}\n"
+             "fn main() {\n"
+             "    let _a = web::scope(\"/admin\").route(\"/users\", web::get().to(list_users));\n"
+             "    let _b = web::scope(\"/admin\").wrap(AuthMiddleware).route(\"/users\", web::get().to(list_users));\n"
+             "    let _c = web::resource(\"/admin/reports\").route(web::get().to(list_users));\n"
+             "}\n",
+             [3, 5]),
+            # a trailing comment naming auth is not middleware; the
+            # static Router::route form fires too
+            ("use axum::{Router, routing::get};\n"
+             "async fn list_users() {}\n"
+             "fn main() {\n"
+             "    let _a = Router::new().route(\"/admin/logs\", get(list_users)); // auth\n"
+             "    let _b = Router::route(\"/admin/users\", get(list_users));\n"
+             "}\n",
+             [4, 5]),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".rs")
+            hits = [f for f in findings if f["rule_id"] == "AUTH001"]
+            got = [f["line"] for f in hits]
+            self.assertEqual(
+                got, want,
+                f"AUTH001 hit lines {got}, want {want}:\n{source}")
+            for hit in hits:
+                self.assertEqual(hit["severity"], "medium")
+        # Fixture lines marked AUTH001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "AUTH001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// AUTH001")
+        }
+        self.assertEqual(
+            hits, expected_lines,
+            "AUTH001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - hits)}, "
+            f"extra {sorted(hits - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "AUTH001"}, {"medium"})
 
     def test_zip001_go(self):
         """Issue #158: ZIP001 Go port — os.Create / os.OpenFile /
@@ -11136,13 +11240,15 @@ class TestCache(unittest.TestCase):
         LOG002 was ported to C# (issue #703), to 62 when
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
         names (issue #769), and to 63 when DBG001 was ported
-        to C# (issue #783); the version-3 rejection
+        to C# (issue #783), and to 64 when AUTH001 was ported to Rust
+        (issue #775); the version-3 rejection
         behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 63,
-                         "CACHE_VERSION must be 63 after the "
-                         "DBG001 C# port (issue #783) landed on top of the "
+        self.assertEqual(loophalt.CACHE_VERSION, 64,
+                         "CACHE_VERSION must be 64 after the "
+                         "AUTH001 Rust port (issue #775) landed on top of "
+                         "the DBG001 C# port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
