@@ -97,6 +97,11 @@ public class Vulnerable
         // LOG001 (issue #590): ILogger / Serilog calls writing secrets to logs
         _logger.LogInformation("User login with password {Password}", password); // LOG001
         Log.Warning("Auth token {Token} rejected", token); // LOG001 (Serilog)
+        // LOG002 (issue #703): user input built into the log message
+        var logUser = Request.Query["username"]; // tainted
+        _logger.LogInformation($"User login: {logUser}"); // LOG002 (interpolated)
+        _logger.LogWarning("User login: " + logUser); // LOG002 (concatenated)
+        Log.Information($"Login failed for {logUser}"); // LOG002 (Serilog interpolated)
         var safeUser = users.Find(Builders<User>.Filter.Eq(u => u.Id, "507f1f77bcf86cd799439011")).FirstOrDefault(); // safe: literal filter
         // LDAP injection (issue #569): DirectorySearcher filter built from user input
         var ldapUid = Request.Query["uid"]; // tainted
