@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001"},
+                   "SSTI001", "SSH001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -487,6 +487,7 @@ PINNED_MATRIX = {
     ("SEC007", "js"), ("SEC007", "py"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
+    ("SSH001", "rs"),
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
@@ -10974,13 +10975,15 @@ class TestCache(unittest.TestCase):
         MASS001 was ported to Go (issue #714), and to 57 when
         CRY004 was ported to Rust (issue #698), and to 58 when replayed
         cache entries started being validated (issue #727), and to 59 when
-        CLEAR001 was ported to C# (issue #785); the version-3
+        CLEAR001 was ported to C# (issue #785), and to 60 when
+        SSH001 was ported to Rust (issue #784); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 59,
-                         "CACHE_VERSION must be 59 after the CLEAR001 C# "
-                         "port (issue #785) landed on top of cache-entry "
+        self.assertEqual(loophalt.CACHE_VERSION, 60,
+                         "CACHE_VERSION must be 60 after the SSH001 Rust "
+                         "port (issue #784) landed on top of the CLEAR001 "
+                         "C# port (issue #785) landed on top of cache-entry "
                          "validation (issue #727) landed on top of the "
                          "CRY004 Rust port (issue #698) landed on top of the "
                          "MASS001 Go port (issue #714) landed on top of the "

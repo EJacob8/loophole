@@ -157,6 +157,25 @@ impl ServerCertVerifier for PinningVerifier {
     }
 }
 
+// SSH001 clean (issue #784): host key verified against known hosts.
+fn connect_verified() {
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap();
+    let mut known_hosts = sess.knownhosts().unwrap();
+    known_hosts.read_file("known_hosts").unwrap();
+    let (key, _) = sess.host_key().unwrap();
+    known_hosts.check("example.com", key).unwrap();
+}
+
+// SSH001 clean (issue #784): host-key fingerprint compared before use.
+fn connect_pinned(expected_key: &[u8]) {
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap();
+    assert_eq!(sess.host_key(), Some(expected_key)); // SSH001-safe: fingerprint pinned
+}
+
 // CRY004 clean (issue #698): IVs from OsRng / a variable / a short
 // literal stay silent.
 fn random_iv_cbc(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {

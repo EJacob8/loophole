@@ -226,6 +226,15 @@ impl ServerCertVerifier for AcceptAllVerifier {
     }
 }
 
+// SSH001 (issue #784): ssh2 handshake with no host-key verification.
+fn connect_unverified() {
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap(); // SSH001
+    let mut channel = sess.channel_session().unwrap();
+    channel.exec("id").unwrap();
+}
+
 // CRY004 (issue #698): hardcoded IV in cbc::Encryptor / Decryptor.
 fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
     let _e1 = cbc::Encryptor::new(key, GenericArray::from_slice(b"1234567890123456")); // CRY004

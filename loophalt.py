@@ -184,7 +184,10 @@ VERSION = "1.4.0"
 # version has no digest and is a cache miss anyway.
 # v59: CLEAR001 now checks C# files (issue #785), so previously silent
 # FtpWebRequest / WebRequest.Create("ftp://...") uses are now reported.
-CACHE_VERSION = 59
+# v60: SSH001 now checks Rust files (issue #784), so previously silent
+# ssh2 Session::handshake calls with no host-key verification are now
+# reported.
+CACHE_VERSION = 60
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14768,6 +14771,51 @@ def rule_BIND001(ctx):
 
 def rule_SSH001(ctx):
     """SSH host-key verification disabled."""
+    if ctx.lang == "rs":
+        # Rust (issue #784): the ssh2 crate performs no host-key
+        # verification by default — Session::handshake succeeds
+        # against any server unless the caller checks the key. Flag a
+        # file that handshakes with no verification in the same file:
+        # no known-hosts check (session.knownhosts() + check /
+        # check_port) and no explicit fingerprint comparison of
+        # session.host_key(). Mirrors the Go InsecureIgnoreHostKey
+        # heuristic: the absence of verification is the finding. The
+        # ssh2 gate keeps another crate's handshake() method out.
+        out = []
+        code_lines = [_code_line(line, "rs") for line in ctx.lines]
+        if not any("ssh2" in line or "Session" in line
+                   for line in code_lines):
+            return out
+        known_hosts = (
+            any(re.search(r"\.knownhosts\s*\(", line)
+                for line in code_lines)
+            and any(re.search(r"\.check(?:_port)?\s*\(", line)
+                    for line in code_lines)
+        )
+        fingerprint = (
+            any(re.search(r"\.host_key\s*\(\s*\)", line)
+                for line in code_lines)
+            and any(re.search(r"host_key|fingerprint|\bkey\b", line)
+                    and re.search(r"==|!=|assert", line)
+                    for line in code_lines)
+        )
+        if known_hosts or fingerprint:
+            return out
+        for i, line in enumerate(code_lines, 1):
+            if re.search(r"\.handshake\s*\(", line):
+                out.append(ctx.hit(
+                    "SSH001", "high",
+                    "ssh2 Session::handshake with no host-key verification",
+                    i,
+                    "The ssh2 crate performs no host-key verification by "
+                    "default — handshake succeeds against any server, so "
+                    "a man-in-the-middle can impersonate it and harvest "
+                    "credentials or session content.",
+                    "Verify the server's host key before proceeding: check "
+                    "it against a known_hosts file (session.knownhosts() "
+                    "plus check/check_port) or compare session.host_key() "
+                    "against a pinned fingerprint."))
+        return out
     pats = {
         "py": [r"\bAutoAddPolicy\b",
                r"set_missing_host_key_policy\s*\(\s*[^)]*AutoAdd"],
@@ -16083,7 +16131,7 @@ RULES = [
     ("SEC007", ("py", "js"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
-    ("SSH001", ("js", "py", "go", "php", "rb"), rule_SSH001),
+    ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
@@ -16578,6 +16626,7 @@ CATALOGUE_TEXT = {
     "CMD006": {"title": "Shell invocation via a C# process API"},
     "CRY007": {"title": "Weak bcrypt/argon2 cost factor"},
     "SEC007": {"title": "Credential in URL query string"},
+    "SSH001": {"title": "SSH host-key verification disabled"},
     "EVAL001": {
         "title": "eval()/exec() with dynamic input",
         "why": "Evaluating attacker-controlled strings runs them as code in "
