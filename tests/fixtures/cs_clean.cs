@@ -292,3 +292,12 @@ public void ConfigureDebugPage(WebApplication app)
     }
     // app.UseDeveloperExceptionPage(); // DBG001-safe: commented out
 }
+
+// --- Issue #777: CRLF001-safe fixed header values (C#) ---
+public void SetStaticHeader(HttpResponse Response)
+{
+    Response.Headers.Add("X-Static", "fixed-value"); // CRLF001-safe: literal
+    Response.Headers["X-Static"] = "fixed-value"; // CRLF001-safe: literal
+    Response.Headers.Append("X-Static", "fixed-value"); // CRLF001-safe: literal
+    // Response.Headers.Add("X-User", userInput); // CRLF001-safe: commented out
+}
