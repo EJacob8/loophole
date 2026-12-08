@@ -834,6 +834,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Fixes
 
+- **Top-level `--help` and module docstring now list the full language scope (fixes #786)** — both still said "JS/TS, Python, Go and PHP" even though the scanner also covers Ruby, Rust, C# and Dockerfiles, plus Terraform and Kubernetes manifests. The `--help` description and the module docstring now match the README's scope, and a selftest pins both against the four-language wording.
+
 - **CMD003 allowlist recognition (Go)** — the high-severity
   tainted-arg variant no longer fires when the argument was first
   validated against an explicit allowlist: a map-membership check
