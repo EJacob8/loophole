@@ -156,3 +156,13 @@ impl ServerCertVerifier for PinningVerifier {
         Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer))
     }
 }
+
+// CRY004 clean (issue #698): IVs from OsRng / a variable / a short
+// literal stay silent.
+fn random_iv_cbc(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
+    let _ok1 = cbc::Encryptor::<Aes128>::new(key.into(), iv); // CRY004-safe: variable IV
+    let mut rng_iv = [0u8; 16];
+    OsRng.fill_bytes(&mut rng_iv);
+    let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into()); // CRY004-safe: RNG IV
+    let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b"short".into()); // CRY004-safe: short literal
+}

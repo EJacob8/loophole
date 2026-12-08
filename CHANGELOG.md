@@ -6,9 +6,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
-- **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 56.
+- **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 59.
 
 - **SSTI001 ported to Rust (fixes #706)** — `Tera::one_off(tpl, ...)`, `tera.render_str(tpl, ...)` and `handlebars.render_template(tpl, ...)` (including `Handlebars::render_template`) now fire SSTI001 (high, CWE-1336) when the template argument is user input — a tainted variable, a direct `env::args()` use, a `format!` build, a `+` concatenation, or a variable built that way before the sink (including an `.as_str()` view). A literal template, a `format!` with no `{}` placeholder, and `render("name", ...)` (a fixed template name) stay silent, as do sinks named only in a comment or a string. Rust fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 55.
+- **CRY004 ported to Rust (fixes #698)** — fixed bytes passed as the
+  IV argument to `cbc::Encryptor` / `Decryptor` construction now fire
+  CRY004 (medium, CWE-329): `GenericArray::from_slice(b"...")`,
+  `b"...".into()`, `[0u8; 16]` repeats and `[1u8, 2u8, ...]` element
+  lists in `::new` / `::new_from_slices` (including `cbc::`-qualified
+  and turbofish forms). A variable IV, an `OsRng` / `rand` IV, a
+  short (< 8 byte) literal, a byte-string key in the first argument
+  and a literal in a trailing comment stay silent. Rust fixtures
+  extended and covered by selftest; `scan --rules` lists CRY004 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 57.
 
 - **CRY004 ported to C# (fixes #697)** — fixed bytes assigned to a
   symmetric cipher's IV now fire CRY004 (medium, CWE-329):
@@ -24,6 +34,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `js,py,go,php,rb,cs`; `CACHE_VERSION` 54.
 
 - **TLS002 ported to C# (fixes #701)** — `ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls / Tls11`, `SslClientAuthenticationOptions.EnabledSslProtocols = SslProtocols.Tls / Tls10 / Tls11` and `HttpClientHandler.SslProtocols = SslProtocols.Tls10 / Tls11` now fire TLS002 (medium, CWE-327). `SecurityProtocolType.Tls12` and `SslProtocols.Tls12 | SslProtocols.Tls13` stay silent, and `--fix-dry` suggests the TLS 1.2 pin. C# fixtures extended and covered by selftest; `scan --rules` lists TLS002 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 53.
+
+- **MASS001 ported to Go (fixes #714)** — gin `ShouldBindJSON` / `Bind` / `ShouldBind` and `json.NewDecoder(r.Body).Decode` / `json.Unmarshal` of the request body straight into a struct now fire MASS001 (high, CWE-915), as does a decoder held in a variable (`dec := json.NewDecoder(r.Body); dec.Decode(&user)`) and a bind split across lines. Binding into a dedicated DTO/request struct — by variable or declared-type name (`CreateUserRequest`, `...Input`, `...Form`, `...Payload`, `...DTO`) — stays silent, as do a non-pointer target, a decoder fed a non-body source, `Unmarshal` of bytes that are not request-body bytes, and a sink named only in a comment or a string. Go fixtures extended and covered by selftest; `scan --rules` lists MASS001 with `rb,py,go`; `CACHE_VERSION` 56.
 
 - **BIND001 ported to C# (fixes #695)** — Kestrel / socket binds to all interfaces now fire BIND001 (medium, CWE-200): `UseUrls("http://0.0.0.0:5000")` and `Urls.Add("http://0.0.0.0:5000")` (including the `http://*:5000` wildcard), `ConfigureKestrel(o => o.ListenAnyIP(5000))` / `Listen(IPAddress.Any, ...)`, and `new TcpListener(IPAddress.Any, port)` / `new IPEndPoint(IPAddress.Any, port)`. `127.0.0.1`, `IPAddress.Loopback` and `ListenLocalhost` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists BIND001 with `js,py,go,php,rb,rs,cs`; `CACHE_VERSION` 50.
 

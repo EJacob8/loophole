@@ -334,7 +334,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
@@ -345,7 +345,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -374,7 +374,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007",
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
@@ -439,6 +439,7 @@ PINNED_MATRIX = {
     ("CRY002", "rb"), ("CRY002", "rs"), ("CRY003", "cs"), ("CRY003", "go"),
     ("CRY003", "js"), ("CRY003", "php"), ("CRY003", "py"), ("CRY004", "go"),
     ("CRY004", "cs"), ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY004", "rb"),
+    ("CRY004", "rs"),
     ("CRY005", "cs"), ("CRY005", "go"),
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
@@ -452,7 +453,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -462,7 +463,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -1431,8 +1432,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 121, "SARIF should list all 121 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 121,
+        self.assertEqual(len(rules), 122, "SARIF should list all 122 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 122,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1475,11 +1476,13 @@ class TestFixtures(unittest.TestCase):
         # **request.form.to_dict(), .update(request.json),
         # .objects.create(**request.POST) and **data lines, and eight
         # PATH001 + one SSRF001 (all high) from #222, plus the two
-        # LOG002 (medium) findings from the issue #572 fixture lines.
-        self.assertEqual(len(lines), 94)
+        # LOG002 (medium) findings from the issue #572 fixture lines,
+        # plus the two LIB001 (high) findings from the issue #723
+        # fixture lines.
+        self.assertEqual(len(lines), 96)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 64)
+        self.assertEqual(len(errors), 66)
         self.assertEqual(len(warnings), 30)
         for line in lines:
             self.assertRegex(
@@ -1513,12 +1516,13 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 64: 49 before either block plus two high findings from the
+        # 66: 49 before either block plus two high findings from the
         # SEC007 block (SEC001 on the api_key assignment, SSRF001 on the
         # tainted-URL line), four high MASS001 findings (issue #364),
-        # and nine high findings from the issue #222 lines (eight
-        # PATH001, one SSRF001).
-        self.assertEqual(len(lines), 64)
+        # nine high findings from the issue #222 lines (eight
+        # PATH001, one SSRF001), and two high LIB001 findings from the
+        # issue #723 lines.
+        self.assertEqual(len(lines), 66)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -1735,7 +1739,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 121)
+        self.assertEqual(len(rules), 122)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2144,7 +2148,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("121 rules total", proc.stdout)
+        self.assertIn("122 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2485,8 +2489,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 121,
-                         "--rules should list 121 rule IDs")
+        self.assertEqual(len(ids), 122,
+                         "--rules should list 122 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -7041,6 +7045,104 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_mass001_go_mass_assignment(self):
+        """MASS001 (issue #714): gin ShouldBindJSON / Bind / ShouldBind
+        and json.NewDecoder(...).Decode / json.Unmarshal of the request
+        body into a DB model fire; binding into a dedicated DTO/request
+        struct (by variable or declared-type name) stays silent, as do
+        a non-pointer target, a decoder fed a non-body source, Unmarshal
+        of bytes that are not request-body bytes, and a sink named only
+        in a comment or a string; a bind split across lines still
+        counts."""
+        code = (
+            "package main\n"
+            "import \"encoding/json\"\n"
+            "import \"io\"\n"
+            "import \"net/http\"\n"
+            "var gormDB *gorm.DB\n"
+            "func h(c *gin.Context, r *http.Request) {\n"
+            "\tvar user User\n"
+            "\tif err := c.ShouldBindJSON(&user); err != nil {\n"  # 8 MASS001
+            "\t\treturn\n"
+            "\t}\n"
+            "\tgormDB.Create(&user)\n"
+            "\tvar account Account\n"
+            "\tc.Bind(&account)\n"                                  # 13 MASS001
+            "\tvar profile Profile\n"
+            "\tc.ShouldBind(&profile)\n"                            # 15 MASS001
+            "\tvar u2 User\n"
+            "\tif err := json.NewDecoder(r.Body).Decode(&u2); "     # 17 MASS001
+            "err != nil {\n"
+            "\t\treturn\n"
+            "\t}\n"
+            "\tdec := json.NewDecoder(r.Body)\n"
+            "\tvar u3 User\n"
+            "\tdec.Decode(&u3)\n"                                   # 22 MASS001
+            "\tbody, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))\n"
+            "\tvar u4 User\n"
+            "\tjson.Unmarshal(body, &u4)\n"                         # 25 MASS001
+            "\tdata := r.Body\n"
+            "\tvar u5 User\n"
+            "\tjson.Unmarshal(data, &u5)\n"                         # 28 MASS001
+            "\tvar req CreateUserRequest\n"
+            "\tc.ShouldBindJSON(&req)\n"                            # 30 silent
+            "\tvar input CreateUserInput\n"
+            "\tjson.NewDecoder(r.Body).Decode(&input)\n"            # 32 silent
+            "\tvar d UserDTO\n"
+            "\tc.Bind(&d)\n"                                        # 34 silent
+            "\tc.ShouldBindJSON(user)\n"                            # 35 silent
+            "\tf, _ := os.Open(\"config.json\")\n"
+            "\tvar u6 User\n"
+            "\tjson.NewDecoder(f).Decode(&u6)\n"                    # 38 silent
+            "\tconfigBytes := []byte(\"{}\")\n"
+            "\tvar u7 User\n"
+            "\tjson.Unmarshal(configBytes, &u7)\n"                  # 41 silent
+            "\t// c.ShouldBindJSON(&user)\n"                        # 42 silent
+            "\ts := \"c.ShouldBindJSON(&user)\"\n"                   # 43 silent
+            "\tvar u8 User\n"
+            "\tc.ShouldBindJSON(\n"                                 # 45 MASS001
+            "\t\t&u8,\n"
+            "\t)\n"
+            "}\n"
+        )
+        findings = self._scan_source(code, ".go")
+        by_key = {(f["rule_id"], f["line"]): f for f in findings}
+        for ln in (8, 13, 15, 17, 22, 25, 28, 45):
+            self.assertIn(("MASS001", ln), by_key,
+                          f"MASS001 line {ln} missing")
+            self.assertEqual(by_key[("MASS001", ln)]["severity"], "high")
+        self.assertIn("request body",
+                      by_key[("MASS001", 8)]["taint_flow"])
+        for ln in (30, 32, 34, 35, 38, 41, 42, 43):
+            self.assertNotIn(ln, {f["line"] for f in findings},
+                             f"line {ln}: safe counterpart flagged")
+        self.assertEqual(
+            [f["rule_id"] for f in findings if f["line"] == 30], [])
+        self.assertEqual(
+            [f["rule_id"] for f in findings if f["line"] == 42], [])
+
+    def test_go_mass001_fixture_lines(self):
+        """Issue #714: every MASS001-marked line in go_vuln.go fires
+        MASS001 (high), and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "go_vuln.go"))
+        mass_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "MASS001"}
+        with open(os.path.join(FIX, "go_vuln.go"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// MASS001" in line
+        }
+        self.assertEqual(
+            mass_lines, expected_lines,
+            "MASS001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - mass_lines)}, "
+            f"extra {sorted(mass_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "MASS001"}, {"high"})
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -9119,6 +9221,34 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(out)
 
+    def test_html_report_escapes_control_characters(self):
+        """A snippet carrying a C0 control lands escaped, never raw (#772).
+
+        Control characters other than tab/LF/CR are parse errors in HTML;
+        html.escape leaves them untouched, so the byte used to land raw in
+        the <pre> block while the JUnit writer already sanitised it (#204).
+        """
+        with tempfile.TemporaryDirectory() as work:
+            target = os.path.join(work, "ctrl.py")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write('password = "ctrl\x01secret"\n')
+            out = os.path.join(work, "out.html")
+            proc = subprocess.run(
+                [sys.executable, SCANNER, "scan", target,
+                 "--html", out, "--no-color"],
+                capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(proc.returncode, 1)
+            with open(out, "rb") as fh:
+                page = fh.read()
+            raw = [b for b in page
+                   if b < 0x20 and b not in (0x09, 0x0a, 0x0d)]
+            self.assertEqual(
+                raw, [], "HTML report embeds raw control bytes")
+            self.assertIn(b"\\x01", page,
+                          "the finding must stay visible as an escape")
+            self.assertIn(b"ctrl", page,
+                          "the snippet text must still be there")
+
     def test_junit_report(self):
         with tempfile.NamedTemporaryFile(suffix=".xml",
                                          delete=False) as tmp:
@@ -10841,16 +10971,23 @@ class TestCache(unittest.TestCase):
         TLS002 was ported to C# (issue #701), and to 54 when
         CRY004 was ported to C# (issue #697), and to 55 when
         SSTI001 was ported to Rust (issue #706), and to 56 when
+        MASS001 was ported to Go (issue #714), and to 57 when
+        CRY004 was ported to Rust (issue #698), and to 58 when replayed
+        cache entries started being validated (issue #727), and to 59 when
         CLEAR001 was ported to C# (issue #785); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 56,
-                         "CACHE_VERSION must be 56 after the CLEAR001 C# "
-                         "port (issue #785) landed on top of the SSTI001 Rust "
-                         "port (issue #706) landed on top of the CRY004 C# "
-                         "port (issue #697) landed on top of the TLS002 C# "
-                         "port (issue #701) landed on top of the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 59,
+                         "CACHE_VERSION must be 59 after the CLEAR001 C# "
+                         "port (issue #785) landed on top of cache-entry "
+                         "validation (issue #727) landed on top of the "
+                         "CRY004 Rust port (issue #698) landed on top of the "
+                         "MASS001 Go port (issue #714) landed on top of the "
+                         "SSTI001 Rust port (issue #706) landed on top of the "
+                         "CRY004 C# port (issue #697) landed on top of the "
+                         "TLS002 C# port (issue #701) landed on top of the "
+                         "LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
@@ -12655,6 +12792,65 @@ class TestCry004Csharp(unittest.TestCase):
         cry005 = sorted(f["line"] for f in findings
                         if f["rule_id"] == "CRY005")
         self.assertEqual(cry005, [2, 3])
+
+
+class TestCry004Rust(unittest.TestCase):
+    """Issue #698: CRY004 ported to Rust — fixed bytes passed as the
+    IV argument to cbc::Encryptor / Decryptor construction reuse one
+    IV for every message."""
+
+    def _cry004_lines(self, src):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cipher.rs")
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "CRY004"), findings
+
+    def test_fixed_iv_literals_flagged(self):
+        src = (
+            "fn f(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {\n"
+            "    let _e1 = cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(b\"1234567890123456\"));\n"
+            "    let _e2 = cbc::Decryptor::<Aes128>::new(key.into(), b\"1234567890123456\".into());\n"
+            "    let _e3 = Encryptor::new(key.into(), [0u8; 16].into());\n"
+            "    let _e4 = cbc::Encryptor::<Aes128>::new_from_slices(key.as_slice(), b\"1234567890123456\");\n"
+            "    let _e5 = Encryptor::new(key.into(), [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into());\n"
+            "    let _e6 = cbc::Encryptor::new(key, [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08].into());\n"
+            "}\n"
+        )
+        lines, _ = self._cry004_lines(src)
+        self.assertEqual(lines, [2, 3, 4, 5, 6, 7])
+
+    def test_random_and_dynamic_ivs_stay_clean(self):
+        src = (
+            "fn f(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {\n"
+            "    let _ok1 = cbc::Encryptor::<Aes128>::new(key.into(), iv);\n"
+            "    let mut rng_iv = [0u8; 16];\n"
+            "    OsRng.fill_bytes(&mut rng_iv);\n"
+            "    let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into());\n"
+            "    let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b\"short\".into());\n"
+            "    let _ok4 = cbc::Encryptor::<Aes128>::new(b\"0123456789abcdef\".into(), iv);\n"
+            "    let _ok5 = cbc::Encryptor::<Aes128>::new(key.into(), iv); // b\"1234567890123456\"\n"
+            "}\n"
+        )
+        lines, _ = self._cry004_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_short_and_multiline_ivs_stay_clean(self):
+        # A short (< 8 byte) array is not a full IV, and a call split
+        # across lines is out of scope for the per-line pattern table.
+        src = (
+            "fn f(key: &GenericArray<u8, U16>) {\n"
+            "    let _o1 = cbc::Encryptor::new(key, [1u8, 2u8, 3u8].into());\n"
+            "    let _o2 = cbc::Encryptor::<Aes128>::new(\n"
+            "        key,\n"
+            "        GenericArray::from_slice(b\"1234567890123456\"),\n"
+            "    );\n"
+            "}\n"
+        )
+        lines, _ = self._cry004_lines(src)
+        self.assertEqual(lines, [])
 
 
 class TestDbg001Ruby(unittest.TestCase):
@@ -14860,6 +15056,162 @@ class TestXxe001Cs(unittest.TestCase):
             "// doc.LoadXml(userXml);\n"
         )
         self.assertEqual(self._scan_cs(clean), [])
+class TestIssue727CacheIntegrity(unittest.TestCase):
+    """The --cache file is untrusted input: a cache restored from shared
+    storage or committed to a repository can be edited between two runs,
+    and replaying the edits verbatim let a cache hide a real finding or
+    invent a rule that does not exist (issue #727)."""
+
+    SOURCE = ("import os, sys\n"
+              "user = sys.argv[1]\n"
+              "os.system(user)\n")
+
+    def _write_source(self, root):
+        path = os.path.join(root, "a.py")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(self.SOURCE)
+
+    def _warm(self, root):
+        """Cold scan that writes the cache, plus the path to it."""
+        cache = os.path.join(root, "cache.json")
+        _code, cold = scan_json(root, "--cache", cache)
+        self.assertEqual(cold["summary"]["cached"], 0)
+        self.assertIn("CMD002", rule_ids(cold["findings"]))
+        return cache, cold
+
+    @staticmethod
+    def _mutate(cache, mutate):
+        with open(cache, encoding="utf-8") as fh:
+            stored = json.load(fh)
+        for entry in stored["entries"].values():
+            mutate(entry)
+        with open(cache, "w", encoding="utf-8") as fh:
+            json.dump(stored, fh)
+
+    def test_untouched_cache_still_replays(self):
+        """The integrity check must not cost a legitimate cache its hit."""
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, cold = self._warm(d)
+            _code, warm = scan_json(d, "--cache", cache)
+            self.assertEqual(warm["summary"]["cached"], 1,
+                             "a cache this scanner wrote must still replay")
+            self.assertEqual(warm["findings"], cold["findings"])
+
+    def test_suppressed_finding_is_rescanned(self):
+        """Emptying an entry's findings must not hide the finding."""
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+            self._mutate(cache, lambda entry: entry.__setitem__(
+                "findings", []))
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertEqual(data["summary"]["cached"], 0,
+                             "an edited entry must be a cache miss")
+            self.assertIn("CMD002", rule_ids(data["findings"]),
+                          "a tampered cache must not hide the finding")
+
+    def test_injected_rule_is_never_reported(self):
+        """Rewriting a cached rule id must not reach the report."""
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+
+            def inject(entry):
+                entry["findings"][0]["rule_id"] = "FAKE001"
+
+            self._mutate(cache, inject)
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertEqual(data["summary"]["cached"], 0)
+            self.assertNotIn("FAKE001", rule_ids(data["findings"]),
+                             "a non-existent rule must never be reported")
+            self.assertIn("CMD002", rule_ids(data["findings"]))
+
+    def test_injected_rule_with_recomputed_digest_is_rejected(self):
+        """Even a cache that signs its forged payload is rejected: an
+        unknown rule id is not replayable whatever its digest says."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+
+            def inject(entry):
+                entry["findings"][0]["rule_id"] = "FAKE001"
+                entry["digest"] = loophalt._cache_entry_digest(
+                    entry["findings"])
+
+            self._mutate(cache, inject)
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertNotIn("FAKE001", rule_ids(data["findings"]))
+            self.assertIn("CMD002", rule_ids(data["findings"]))
+
+    def test_unknown_severity_is_rejected(self):
+        """A severity outside the catalogue would break report sorting;
+        it is validated instead of trusted."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+
+            def downgrade(entry):
+                entry["findings"][0]["severity"] = "bogus"
+                entry["digest"] = loophalt._cache_entry_digest(
+                    entry["findings"])
+
+            self._mutate(cache, downgrade)
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertEqual([f["severity"] for f in data["findings"]],
+                             ["critical"])
+
+
+class TestIssue723Lib001(unittest.TestCase):
+    """ctypes loads a native library and runs its initialisers, so a
+    user-controlled path is arbitrary native code execution; a fixed,
+    literal path is a normal dependency (issue #723)."""
+
+    @staticmethod
+    def _scan_py(code):
+        with tempfile.NamedTemporaryFile(suffix=".py", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f for f in findings if f["rule_id"] == "LIB001"]
+
+    def test_user_controlled_library_paths_flag_high(self):
+        for code in (
+            "import ctypes\nfrom flask import request\n"
+            "ctypes.CDLL(request.args.get('lib'))\n",
+            "import ctypes\npath = input()\n"
+            "ctypes.cdll.LoadLibrary(path)\n",
+            "import ctypes\nuser = input()\n"
+            "ctypes.CDLL(f'/opt/{user}.so')\n",
+            "import ctypes\nname = input()\n"
+            "ctypes.CDLL('/opt/' + name)\n",
+            "from ctypes import CDLL\nCDLL(input())\n",
+        ):
+            hits = self._scan_py(code)
+            self.assertEqual(len(hits), 1,
+                             "expected one LIB001 for:\n" + code)
+            self.assertEqual(hits[0]["severity"], "high")
+            self.assertEqual(hits[0]["cwe"], "CWE-829")
+
+    def test_literal_library_paths_stay_silent(self):
+        for code in (
+            'import ctypes\nctypes.CDLL("libm.so.6")\n',
+            'import ctypes\nctypes.cdll.LoadLibrary("libc.so.6")\n',
+            'from ctypes import CDLL\nCDLL("/usr/lib/libssl.so")\n',
+            'import ctypes\nctypes.CDLL(ctypes.util.find_library("m"))\n',
+        ):
+            self.assertEqual(self._scan_py(code), [],
+                             "expected no LIB001 for:\n" + code)
 
 
 if __name__ == "__main__":
