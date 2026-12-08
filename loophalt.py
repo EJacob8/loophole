@@ -176,7 +176,9 @@ VERSION = "1.4.0"
 # gin ShouldBindJSON / json.Decode / json.Unmarshal binds of the request
 # body straight into a DB model are now reported and caches need
 # rescanning.
-CACHE_VERSION = 56
+# v57: CRY004 now checks Rust files (issue #698), so previously silent
+# hardcoded IVs in cbc::Encryptor / Decryptor construction are now reported.
+CACHE_VERSION = 57
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6886,6 +6888,21 @@ def _cry004_cwe(ctx, lineno, line, algorithm=_CRY004_NO_ALGORITHM):
 
 def rule_CRY004(ctx):
     """Hardcoded initialization vector."""
+    # Rust: the RustCrypto `cbc` crate takes the IV as an explicit
+    # constructor argument — `Encryptor` / `Decryptor::new` (or
+    # `new_from_slices`), optionally `cbc::`-qualified and with a
+    # turbofish (`::<Aes128>`). The IV is the second argument, so the
+    # patterns require a comma before the literal: a byte-string /
+    # array literal in the FIRST argument is the key, not the IV.
+    # Fixed-byte forms are `GenericArray::from_slice(b"...")`,
+    # `b"...".into()`, `[0u8; 16]` repeats and `[1u8, 2u8, ...]`
+    # element lists. A variable IV, an OsRng / rand IV and a short
+    # (< 8 byte) literal stay silent, as does a multi-line call (the
+    # table is per-line, like the other branches). The segment between
+    # the comma and the literal excludes `)` and `/`, so a literal in
+    # a trailing comment cannot match.
+    _rs_new = (r"(?:cbc::)?(?:Encryptor|Decryptor)"
+               r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\(")
     pats = {
         "js": [r"(?i)\biv\s*=\s*['\"][0-9a-fA-F]{16,}['\"]"],
         "py": [r"(?i)\biv\s*=\s*[b]?['\"][^'\"]{8,}['\"]"],
@@ -6918,6 +6935,9 @@ def rule_CRY004(ctx):
                r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*(?:System\.)?Convert\.From(?:Base64|Hex)String\s*\(\s*@?\"(?:[^\"\\]|\\.){8,}\"",
                r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*new\s+byte\s*\[\s*\d*\s*\]\s*\{(?=[^}]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\}",
                r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*\[(?=[^\]]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\]"],
+        "rs": [_rs_new + r"[^;]*,[^;)/]*\bb\"(?:[^\"\\]|\\.){8,}\"",
+               _rs_new + r"[^;]*,[^;)/]*\[\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8\s*)?;\s*\d+\s*\]",
+               _rs_new + r"[^;]*,[^;)/]*\[\s*(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*\]"],
     }
     findings = regex_rule(
         ctx, "CRY004", "medium", "Hardcoded IV", pats,
@@ -15866,7 +15886,7 @@ RULES = [
     ("CRY006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY006),
     ("CRY007", ("js", "py", "cs", "php", "go", "rs"), rule_CRY007),
     ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
-    ("CRY004", ("js", "py", "go", "php", "rb", "cs"), rule_CRY004),
+    ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
     ("EVAL003", ("php",), rule_EVAL003),

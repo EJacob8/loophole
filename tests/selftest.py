@@ -374,7 +374,7 @@ EXPECTED = {
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
-                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007",
+                   "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
                    "SSTI001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
@@ -439,6 +439,7 @@ PINNED_MATRIX = {
     ("CRY002", "rb"), ("CRY002", "rs"), ("CRY003", "cs"), ("CRY003", "go"),
     ("CRY003", "js"), ("CRY003", "php"), ("CRY003", "py"), ("CRY004", "go"),
     ("CRY004", "cs"), ("CRY004", "js"), ("CRY004", "php"), ("CRY004", "py"), ("CRY004", "rb"),
+    ("CRY004", "rs"),
     ("CRY005", "cs"), ("CRY005", "go"),
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
@@ -10939,12 +10940,14 @@ class TestCache(unittest.TestCase):
         TLS002 was ported to C# (issue #701), and to 54 when
         CRY004 was ported to C# (issue #697), and to 55 when
         SSTI001 was ported to Rust (issue #706), and to 56 when
-        MASS001 was ported to Go (issue #714); the version-3
+        MASS001 was ported to Go (issue #714), and to 57 when
+        CRY004 was ported to Rust (issue #698); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 56,
-                         "CACHE_VERSION must be 56 after the MASS001 Go "
+        self.assertEqual(loophalt.CACHE_VERSION, 57,
+                         "CACHE_VERSION must be 57 after the CRY004 Rust "
+                         "port (issue #698) landed on top of the MASS001 Go "
                          "port (issue #714) landed on top of the SSTI001 Rust "
                          "port (issue #706) landed on top of the CRY004 C# "
                          "port (issue #697) landed on top of the TLS002 C# "
@@ -12753,6 +12756,65 @@ class TestCry004Csharp(unittest.TestCase):
         cry005 = sorted(f["line"] for f in findings
                         if f["rule_id"] == "CRY005")
         self.assertEqual(cry005, [2, 3])
+
+
+class TestCry004Rust(unittest.TestCase):
+    """Issue #698: CRY004 ported to Rust — fixed bytes passed as the
+    IV argument to cbc::Encryptor / Decryptor construction reuse one
+    IV for every message."""
+
+    def _cry004_lines(self, src):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "cipher.rs")
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "CRY004"), findings
+
+    def test_fixed_iv_literals_flagged(self):
+        src = (
+            "fn f(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {\n"
+            "    let _e1 = cbc::Encryptor::<Aes128>::new(key.into(), GenericArray::from_slice(b\"1234567890123456\"));\n"
+            "    let _e2 = cbc::Decryptor::<Aes128>::new(key.into(), b\"1234567890123456\".into());\n"
+            "    let _e3 = Encryptor::new(key.into(), [0u8; 16].into());\n"
+            "    let _e4 = cbc::Encryptor::<Aes128>::new_from_slices(key.as_slice(), b\"1234567890123456\");\n"
+            "    let _e5 = Encryptor::new(key.into(), [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into());\n"
+            "    let _e6 = cbc::Encryptor::new(key, [0x01u8, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08].into());\n"
+            "}\n"
+        )
+        lines, _ = self._cry004_lines(src)
+        self.assertEqual(lines, [2, 3, 4, 5, 6, 7])
+
+    def test_random_and_dynamic_ivs_stay_clean(self):
+        src = (
+            "fn f(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {\n"
+            "    let _ok1 = cbc::Encryptor::<Aes128>::new(key.into(), iv);\n"
+            "    let mut rng_iv = [0u8; 16];\n"
+            "    OsRng.fill_bytes(&mut rng_iv);\n"
+            "    let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into());\n"
+            "    let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b\"short\".into());\n"
+            "    let _ok4 = cbc::Encryptor::<Aes128>::new(b\"0123456789abcdef\".into(), iv);\n"
+            "    let _ok5 = cbc::Encryptor::<Aes128>::new(key.into(), iv); // b\"1234567890123456\"\n"
+            "}\n"
+        )
+        lines, _ = self._cry004_lines(src)
+        self.assertEqual(lines, [])
+
+    def test_short_and_multiline_ivs_stay_clean(self):
+        # A short (< 8 byte) array is not a full IV, and a call split
+        # across lines is out of scope for the per-line pattern table.
+        src = (
+            "fn f(key: &GenericArray<u8, U16>) {\n"
+            "    let _o1 = cbc::Encryptor::new(key, [1u8, 2u8, 3u8].into());\n"
+            "    let _o2 = cbc::Encryptor::<Aes128>::new(\n"
+            "        key,\n"
+            "        GenericArray::from_slice(b\"1234567890123456\"),\n"
+            "    );\n"
+            "}\n"
+        )
+        lines, _ = self._cry004_lines(src)
+        self.assertEqual(lines, [])
 
 
 class TestDbg001Ruby(unittest.TestCase):
