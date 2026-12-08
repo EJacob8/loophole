@@ -293,6 +293,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   verification enabled stays silent, as do comment-only and string-only
   mentions. C# fixtures extended and covered by selftest;
   `CACHE_VERSION` 47.
+- **TIMEOUT001 ported to JavaScript (fixes #302)** — `fetch()` and
+  `axios.<verb>()` / `axios()` calls with no timeout signal now fire
+  TIMEOUT001 (medium, CWE-400), mirroring the Python `requests`
+  branch. A `signal:` (`AbortSignal.timeout(...)` or an
+  `AbortController`'s signal) on fetch, or `timeout:` / `signal:` in
+  the axios config, stays silent. A call spanning multiple lines
+  fires on its opening line, exactly like the Python branch. JS
+  fixtures extended and covered by selftest; `scan --rules` lists
+  TIMEOUT001 with `py, rb, js, rs, cs`; `CACHE_VERSION` 64.
 
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled

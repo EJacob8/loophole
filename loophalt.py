@@ -193,8 +193,10 @@ VERSION = "1.4.0"
 # into the message are now reported.
 # v63: DBG001 now checks C# files (issue #783), so a previously silent
 # unconditional UseDeveloperExceptionPage() call is now reported and
+# v64: TIMEOUT001 now checks JavaScript fetch/axios calls (issue #302),
+# so previously silent bare fetch()/axios calls are now reported and
 # caches need rescanning.
-CACHE_VERSION = 63
+CACHE_VERSION = 64
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14992,7 +14994,7 @@ def _rs_statement_text(code_lines, start):
 
 
 def rule_TIMEOUT001(ctx):
-    """HTTP client call with no timeout (Python requests / Ruby HTTParty / Rust reqwest / C# HttpClient)."""
+    """HTTP client call with no timeout (Python requests / Ruby HTTParty / JS fetch + axios / Rust reqwest / C# HttpClient)."""
     out = []
     if ctx.lang == "cs":
         # .NET's HttpClient defaults to 100s (not infinite), so firing at
@@ -15210,24 +15212,68 @@ def rule_TIMEOUT001(ctx):
                     "to the slowest legitimate response."))
         return out
     for i, line in enumerate(ctx.lines, 1):
-        m = re.search(r"\brequests\.(get|post|put|delete|head|options|"
-                      r"patch|request)\s*\(", line)
-        if not m:
-            continue
-        args = call_args(line, r"requests\." + m.group(1))
-        if args is None:
-            continue  # call spans lines; a line scanner cannot judge it
-        if re.search(r"\btimeout\s*=", args):
-            continue
-        out.append(ctx.hit(
-            "TIMEOUT001", "medium",
-            "requests call without a timeout", i,
-            "A requests call with no timeout can hang forever on a "
-            "stalled connection, piling up workers/threads until the "
-            "service stops responding (Bandit's B113). The library "
-            "default is no timeout at all.",
-            "Pass an explicit timeout, e.g. timeout=(3.05, 10) for "
-            "connect/read, sized to the slowest legitimate response."))
+        if ctx.lang == "py":
+            m = re.search(r"\brequests\.(get|post|put|delete|head|options|"
+                          r"patch|request)\s*\(", line)
+            if not m:
+                continue
+            args = call_args(line, r"requests\." + m.group(1))
+            if args is None:
+                continue  # call spans lines; a line scanner cannot judge it
+            if re.search(r"\btimeout\s*=", args):
+                continue
+            out.append(ctx.hit(
+                "TIMEOUT001", "medium",
+                "requests call without a timeout", i,
+                "A requests call with no timeout can hang forever on a "
+                "stalled connection, piling up workers/threads until the "
+                "service stops responding (Bandit's B113). The library "
+                "default is no timeout at all.",
+                "Pass an explicit timeout, e.g. timeout=(3.05, 10) for "
+                "connect/read, sized to the slowest legitimate response."))
+        elif ctx.lang == "js":
+            # fetch(url[, { signal }]) and axios.<verb>(url[, config])
+            # / axios(url[, config]) — flag when the call's own
+            # arguments carry no timeout signal. fetch() takes its
+            # timeout as a signal: AbortSignal.timeout(...) or an
+            # AbortController's signal. axios takes timeout: (ms) in
+            # its config, or a signal: too. A call spanning lines
+            # fires on its opening line, exactly like the Python
+            # branch: a line scanner cannot see the timeout on the
+            # later lines.
+            calls = []
+            if re.search(r"(?<![\w.])fetch\s*\(", line):
+                calls.append((r"fetch",
+                              r"\bsignal\s*:|AbortSignal\.timeout\s*\(",
+                              "fetch()"))
+            m = re.search(
+                r"\baxios\.(get|post|put|delete|head|options|patch|"
+                r"request)\s*\(", line)
+            if m:
+                calls.append((r"axios\." + m.group(1),
+                              r"\b(?:timeout|signal)\s*:",
+                              "axios.%s()" % m.group(1)))
+            if re.search(r"(?<![\w$.])axios\s*\(", line):
+                calls.append((r"axios", r"\b(?:timeout|signal)\s*:",
+                              "axios()"))
+            for pat, silent, label in calls:
+                args = call_args(line, pat)
+                if args is None:
+                    continue  # call spans lines
+                if re.search(silent, args):
+                    continue
+                out.append(ctx.hit(
+                    "TIMEOUT001", "medium",
+                    "%s call without a timeout" % label, i,
+                    "A %s call with no timeout can hang forever on a "
+                    "stalled connection, piling up workers/threads "
+                    "until the service stops responding. fetch() has "
+                    "no timeout by default and axios has none unless "
+                    "configured." % label,
+                    "Pass an explicit timeout, e.g. "
+                    "{ signal: AbortSignal.timeout(5000) } for fetch, "
+                    "or timeout: 5000 in the axios config, sized to "
+                    "the slowest legitimate response."))
     return out
 
 
@@ -16267,7 +16313,7 @@ RULES = [
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
-    ("TIMEOUT001", ("py", "rb", "rs", "cs"), rule_TIMEOUT001),
+    ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
