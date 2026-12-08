@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"plugin"
 	"regexp"
 	"strings"
 	"time"
@@ -422,4 +423,12 @@ func massGoDTOUnmarshal(r *http.Request) {
 	var dto UserDTO
 	json.Unmarshal(body, &dto)
 	_ = dto
+}
+// --- Issue #722: a literal plugin path is a fixed deployment detail ---
+func loadFixedPlugin() {
+	p, err := plugin.Open("/usr/lib/app/plugins/auth.so")
+	if err != nil {
+		return
+	}
+	_ = p
 }
