@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007",
@@ -423,7 +423,7 @@ PINNED_MATRIX = {
     ("SEC006", "yaml"), ("SEC006", "docker"),
     ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"),
     ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
-    ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CMD001", "js"), ("CMD002", "py"),
+    ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
@@ -10840,12 +10840,14 @@ class TestCache(unittest.TestCase):
         LOG001 was ported to C# (issue #590), and to 53 when
         TLS002 was ported to C# (issue #701), and to 54 when
         CRY004 was ported to C# (issue #697), and to 55 when
-        SSTI001 was ported to Rust (issue #706); the version-3
+        SSTI001 was ported to Rust (issue #706), and to 56 when
+        CLEAR001 was ported to C# (issue #785); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 55,
-                         "CACHE_VERSION must be 55 after the SSTI001 Rust "
+        self.assertEqual(loophalt.CACHE_VERSION, 56,
+                         "CACHE_VERSION must be 56 after the CLEAR001 C# "
+                         "port (issue #785) landed on top of the SSTI001 Rust "
                          "port (issue #706) landed on top of the CRY004 C# "
                          "port (issue #697) landed on top of the TLS002 C# "
                          "port (issue #701) landed on top of the LOG001 C# port "
