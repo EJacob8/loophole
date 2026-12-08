@@ -13809,6 +13809,53 @@ def _crlf001_rb(ctx, why, fix):
     return out
 
 
+_CRLF001_CS_SINK = (r"(?:HttpContext\s*\.\s*)?Response\s*\.\s*Headers"
+                   r"\s*\.\s*(?:Add|Append)")
+_CRLF001_CS_INDEXER = re.compile(
+    r"(?:HttpContext\s*\.\s*)?Response\s*\.\s*Headers\s*\[\s*"
+    r"(?:\"[^\"]*\"|'[^']*')\s*\]\s*=\s*(.+)$")
+
+
+def _crlf001_cs(ctx, why, fix):
+    """C# response-header writes (CRLF001, issue #777).
+
+    ASP.NET Core sinks: ``Response.Headers.Add(name, value)`` /
+    ``Append(name, value)`` (also via ``HttpContext.Response``) and the
+    indexer form ``Response.Headers["X-..."] = value``. The value is
+    the second argument of Add/Append, or the indexer RHS. A fixed
+    literal value stays silent; a tainted value — direct from the
+    request, via a tainted variable, or built by concatenation /
+    interpolation — is flagged, reusing ``ctx.flow()`` like the other
+    languages. Comment text is stripped first, so a sink named only
+    in a comment stays silent.
+    """
+    out = []
+    for i, raw in enumerate(ctx.lines, 1):
+        line = _code_line(raw, "cs")
+        values = []
+        for args in call_args_all(line, _CRLF001_CS_SINK, lang="cs"):
+            parts = _split_top_level_args(args)
+            if len(parts) >= 2:
+                values.append(parts[1])
+        m = _CRLF001_CS_INDEXER.search(line)
+        if m:
+            values.append(m.group(1))
+        for value in values:
+            value = value.strip().rstrip(";")
+            if not value or is_string_literal(value):
+                continue  # fixed header value: safe
+            taint_var, taint_src = ctx.flow(value, i)
+            dynamic = (taint_var or taint_src
+                       or re.search(r"\+\s*[\"']|[\"']\s*\+|\$\"", value))
+            if dynamic:
+                out.append(ctx.hit(
+                    "CRLF001", "medium",
+                    "HTTP header injection (value from user input)", i,
+                    why, fix,
+                    taint=_taint_note(taint_var, taint_src, "header")))
+    return out
+
+
 def rule_CRLF001(ctx):
     """User-influenced value written into a response header."""
     out = []
@@ -13821,6 +13868,8 @@ def rule_CRLF001(ctx):
            "known shape (ids, tokens, filenames).")
     if ctx.lang == "rb":
         return _crlf001_rb(ctx, why, fix)
+    if ctx.lang == "cs":
+        return _crlf001_cs(ctx, why, fix)
     for i, line in enumerate(ctx.lines, 1):
         args = None
         if ctx.lang == "js":
@@ -16393,7 +16442,7 @@ RULES = [
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php", "rb"), rule_CORS002),
-    ("CRLF001", ("js", "py", "php", "rb"), rule_CRLF001),
+    ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
