@@ -256,3 +256,22 @@ async fn ldap_lookup(conn: &mut LdapConn) {
         &filter, vec!["cn"]).await.unwrap();
     let _ = (rs, _res, _rs2, _res2);
 }
+
+// AUTH001 (issue #775): axum / actix-web routes under /admin with no
+// auth middleware fire — the issue's Router::route case, a chained
+// .route, a nested router mounted under /admin, an actix scope and a
+// web::resource. A multi-line chain fires on its unprotected route
+// only; a trailing comment naming auth is not middleware.
+fn auth001_routes() {
+    let _app = Router::new().route("/admin/users", get(list_users)); // AUTH001
+    let _app2 = Router::new()
+        .route("/admin/users", get(list_users)) // AUTH001
+        .route("/admin/audit", get(audit).layer(AuthLayer));
+    let admin_routes = Router::new().route("/users", get(list_users)); // AUTH001
+    let _nested = Router::new().nest("/admin", admin_routes);
+    let _actix = web::scope("/admin").route("/users", web::get().to(list_users)); // AUTH001
+    let _res = web::resource("/admin/reports").route(web::get().to(list_users)); // AUTH001
+    let _logs = Router::new().route("/admin/logs", get(list_users)); // AUTH001
+    let _static = Router::route("/admin/users", get(list_users)); // AUTH001
+    let _ = (_app, _app2, _nested, _actix, _res, _logs, _static);
+}
