@@ -7618,7 +7618,12 @@ class TestFixtures(unittest.TestCase):
         lookup into a literal-valued map), string mentions and
         comments stay silent. A sink inside the rejection branch, a
         guard after the sink, and a reassignment after the guard
-        still fire."""
+        still fire. Allowlist bypasses also fire: a comma-ok guard
+        weakened by `||`, an exit guard nested in another conditional
+        (it may never run), a literal case reached by fallthrough, a
+        reassignment on the sink's own line, an allowlist built from
+        request input, and a lookup into a same-named map from an
+        unrelated scope."""
         sys.path.insert(0, ROOT)
         import loophalt
         src = (
@@ -7665,6 +7670,31 @@ class TestFixtures(unittest.TestCase):
             "s := \"v.MethodByName(action)\"\n"                  # 41 silent
             "_ = s\n"                                            # 42
             "}\n"                                                # 43
+            "func h2(r *http.Request, methods2 map[string]string) {\n"  # 44
+            "action := r.FormValue(\"action\")\n"                # 45
+            "v := reflect.ValueOf(svc{})\n"                      # 46
+            "if _, ok := allowed[action]; ok || bypass {\n"      # 47
+            "v.MethodByName(action).Call(nil)\n"                 # 48 DISP001
+            "}\n"                                                # 49
+            "if validate { if !allowed[action] { return } }\n"   # 50
+            "v.MethodByName(action).Call(nil)\n"                 # 51 DISP001
+            "switch action {\n"                                  # 52
+            "default:\n"                                         # 53
+            "fallthrough\n"                                      # 54
+            "case \"Save\":\n"                                   # 55
+            "v.MethodByName(action).Call(nil)\n"                 # 56 DISP001
+            "}\n"                                                # 57
+            "if !allowed[action] { return }\n"                   # 58
+            "action = r.FormValue(\"other\"); v.MethodByName(action).Call(nil)\n"  # 59 DISP001
+            "built := map[string]bool{}\n"                       # 60
+            "built[r.FormValue(\"k\")] = true\n"                  # 61
+            "if _, ok := built[action]; ok {\n"                  # 62
+            "v.MethodByName(action).Call(nil)\n"                 # 63 DISP001
+            "}\n"                                                # 64
+            "name2 := methods2[action]\n"                        # 65
+            "v.MethodByName(name2).Call(nil)\n"                  # 66 DISP001
+            "}\n"                                                # 67
+            "func other() { methods2 := map[string]string{\"save\": \"Save\"}; _ = methods2 }\n"  # 68
         )
         with tempfile.NamedTemporaryFile(
                 suffix=".go", mode="w", delete=False) as tmp:
@@ -7673,7 +7703,8 @@ class TestFixtures(unittest.TestCase):
         try:
             findings = loophalt.scan_file(path)
             by_key = {(f.rule_id, f.line): f for f in findings}
-            for ln in (8, 10, 11, 13, 14, 21, 29, 32):
+            for ln in (8, 10, 11, 13, 14, 21, 29, 32, 48, 51, 56,
+                       59, 63, 66):
                 self.assertIn(("DISP001", ln), by_key,
                               f"DISP001 line {ln} missing")
                 self.assertEqual(by_key[("DISP001", ln)].severity, "high")
@@ -7682,6 +7713,32 @@ class TestFixtures(unittest.TestCase):
             for ln in (9, 19, 23, 27, 39, 40, 41):
                 self.assertNotIn(ln, {f.line for f in findings},
                                  f"line {ln}: safe counterpart flagged")
+            # Crafted guard-heavy input must not stall the scan:
+            # thousands of unclosed guard lines above a tainted sink
+            # used to cost quadratic time in the allowlist checks.
+            import time as _time
+            crafted = (
+                "package p\n"
+                "func h(r *http.Request) {\n"
+                "action := r.FormValue(\"a\")\n"
+                "v := reflect.ValueOf(svc{})\n"
+                + "if !a[action] {\n" * 4000
+                + "v.MethodByName(action).Call(nil)\n"
+                "}\n"
+            )
+            with tempfile.NamedTemporaryFile(
+                    suffix=".go", mode="w", delete=False) as tmp2:
+                tmp2.write(crafted)
+                path2 = tmp2.name
+            try:
+                t0 = _time.time()
+                findings2 = loophalt.scan_file(path2)
+                self.assertLess(_time.time() - t0, 10,
+                                "crafted Go file stalled the scan")
+                self.assertTrue(any(f.rule_id == "DISP001"
+                                    for f in findings2))
+            finally:
+                os.unlink(path2)
             # only DISP001 flags on the tainted dispatch line
             self.assertEqual(
                 [f.rule_id for f in findings if f.line == 8],

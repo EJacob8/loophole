@@ -18,7 +18,12 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   `switch` with an exiting default or a literal case around the sink,
   or a name read from a `map[string]string` literal with only literal
   values. A sink inside the rejection branch, a guard after the sink,
-  and a reassignment after the guard still fire. Go fixtures extended
+  a reassignment after the guard (including one on the sink's own
+  line), an exit guard nested in another conditional, a literal
+  switch case reached by `fallthrough`, an `||`-weakened comma-ok
+  guard, and an allowlist built from request input still fire; the
+  guard scans are bounded to the enclosing function so crafted
+  guard-heavy files cannot stall the scan. Go fixtures extended
   and covered by selftest; `scan --rules` lists DISP001 with
   `rb,php,py,go`; `CACHE_VERSION` 69.
 
