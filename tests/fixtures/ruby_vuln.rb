@@ -414,3 +414,10 @@ open("|ls -la") # CMD008 (bare open with pipe)
 open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
 Kernel.open("|whoami") # CMD008 (Kernel.open with pipe)
 Kernel.open("|grep " + params[:q]) # CMD008 (concatenated pipe)
+# Secrets compared with == leak timing info (CMP001).
+if token == params[:token] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
+if api_key == request.headers['X-Api-Key'] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
