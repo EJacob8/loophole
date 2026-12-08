@@ -191,7 +191,10 @@ VERSION = "1.4.0"
 # v61: LOG002 now checks C# files (issue #703), so previously silent
 # ILogger / Serilog calls with user input interpolated or concatenated
 # into the message are now reported.
-CACHE_VERSION = 62
+# v63: DBG001 now checks C# files (issue #783), so a previously silent
+# unconditional UseDeveloperExceptionPage() call is now reported and
+# caches need rescanning.
+CACHE_VERSION = 63
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -8948,10 +8951,121 @@ def _dbg001_rb(ctx, why, fix):
     return out
 
 
+_CS_DBG_CALL = re.compile(r"\.UseDeveloperExceptionPage\s*\(")
+_CS_DBG_DEV = re.compile(
+    r"\.IsDevelopment\s*\(\s*\)"
+    r"|\.IsEnvironment\s*\(\s*\"Development\"\s*\)"
+    r"|\bEnvironmentName\s*==\s*\"Development\"")
+_CS_DBG_TOKEN = re.compile(
+    r"\bif\s*\(|\belse\b|[{};]|\.UseDeveloperExceptionPage\s*\(")
+
+
+def _cs_dbg_condition_gate(cond):
+    """True/False if an if-condition gates on the Development
+    environment, else None (not an environment check)."""
+    m = _CS_DBG_DEV.search(cond)
+    if not m:
+        return None
+    before = cond[:m.start()].rstrip()
+    after = cond[m.end():].lstrip()
+    negated = bool(re.search(r"!\s*[\w.]*$", before)) \
+        or after.startswith("== false") or after.startswith("!= true")
+    return not negated
+
+
+def _dbg001_cs(ctx, why, fix):
+    """C# DBG001: UseDeveloperExceptionPage() wired unconditionally.
+
+    ASP.NET Core's developer exception page ships stack traces and
+    request details to anyone who triggers an error, so it must be
+    gated behind an environment check. A call inside an
+    `if (...IsDevelopment())` block (braced, brace-less, or the else
+    branch of a negated check), or after an early return for
+    non-Development environments, stays silent; every other call
+    fires. Calls named only in a comment or a string stay silent.
+    """
+    out = []
+    stack = []            # (gated, if_gate or None) per open brace
+    pending = None        # gate of an if/else awaiting its body
+    pending_is_if = False
+    last_if_gate = None   # gate of the if-block most recently closed
+    early_gate_depth = None
+    for i, raw in enumerate(ctx.lines, 1):
+        code = _code_line(raw, "cs")
+        pos = 0
+        while True:
+            m = _CS_DBG_TOKEN.search(code, pos)
+            if not m:
+                break
+            tok = m.group(0)
+            pos = m.end()
+            if _in_string(code, m.start(), "cs"):
+                continue
+            if tok.startswith("if"):
+                depth = 1
+                j = m.end()
+                while j < len(code) and depth:
+                    if code[j] == "(":
+                        depth += 1
+                    elif code[j] == ")":
+                        depth -= 1
+                    j += 1
+                gate = _cs_dbg_condition_gate(code[m.end():j - 1])
+                if pending is not None and not pending_is_if:
+                    # else-if: both conditions must hold to be gated.
+                    gate = pending if gate is None \
+                        else bool(pending and gate)
+                pending = gate
+                pending_is_if = True
+                pos = j
+            elif tok == "else":
+                pending = (not last_if_gate) if last_if_gate is not None \
+                    else False
+                pending_is_if = False
+            elif tok == "{":
+                stack.append((bool(pending),
+                              pending if pending_is_if else None))
+                pending = None
+                pending_is_if = False
+            elif tok == "}":
+                if stack:
+                    _gated, if_gate = stack.pop()
+                    if if_gate is not None:
+                        last_if_gate = if_gate
+                if early_gate_depth is not None \
+                        and len(stack) < early_gate_depth:
+                    early_gate_depth = None
+                pending = None
+                pending_is_if = False
+            elif tok == ";":
+                if pending is False and pending_is_if and re.search(
+                        r"\b(?:return|throw)\b", code[:m.start()]):
+                    # if (!IsDevelopment()) return; — what follows in
+                    # this block only runs in Development.
+                    early_gate_depth = len(stack)
+                pending = None
+                pending_is_if = False
+            else:  # the UseDeveloperExceptionPage( call itself
+                gated = bool(pending) or any(g for g, _ in stack) \
+                    or (early_gate_depth is not None
+                        and len(stack) >= early_gate_depth)
+                if not gated:
+                    out.append(ctx.hit("DBG001", "medium",
+                                       "Debug mode enabled", i,
+                                       why, fix))
+    return out
+
+
 def rule_DBG001(ctx):
     """Debug mode enabled."""
     why = ("Debug mode exposes stack traces, the interactive debugger "
            "and config values to anyone who triggers an error.")
+    if ctx.lang == "cs":
+        return _dbg001_cs(
+            ctx, why,
+            "Gate UseDeveloperExceptionPage() behind "
+            "app.Environment.IsDevelopment() so the developer "
+            "exception page never ships to production.")
     if ctx.lang == "rb":
         return _dbg001_rb(
             ctx, why,
@@ -16106,7 +16220,7 @@ RULES = [
     ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go", "rs", "cs"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),
-    ("DBG001", ("js", "py", "go", "php", "rb"), rule_DBG001),
+    ("DBG001", ("js", "py", "go", "php", "rb", "cs"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
     ("DESER001", ("js", "py", "php"), rule_DESER001),

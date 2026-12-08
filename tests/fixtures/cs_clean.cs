@@ -274,3 +274,21 @@ public void DownloadHttpsFile()
     var httpsRequest = WebRequest.Create("https://example.com/file.txt"); // CLEAR001-safe: HTTPS, not FTP
     var httpsRequest2 = (HttpWebRequest)WebRequest.Create("https://example.com/file.txt"); // CLEAR001-safe: HTTPS, not FTP
 }
+
+// --- Issue #783: DBG001-safe developer exception page gated on Development ---
+public void ConfigureDebugPage(WebApplication app)
+{
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseDeveloperExceptionPage(); // DBG001-safe: Development only
+    }
+    if (!app.Environment.IsDevelopment())
+    {
+        app.UseExceptionHandler("/Error");
+    }
+    else
+    {
+        app.UseDeveloperExceptionPage(); // DBG001-safe: else of negated check
+    }
+    // app.UseDeveloperExceptionPage(); // DBG001-safe: commented out
+}

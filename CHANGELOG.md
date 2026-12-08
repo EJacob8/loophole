@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
+  wired without an environment gate now fires DBG001 (medium, CWE-489):
+  the ASP.NET Core developer exception page ships stack traces and
+  request details to anyone who triggers an error. A call gated behind
+  `if (app.Environment.IsDevelopment())` (braced, brace-less, or the
+  else branch of a negated check), or after an early return for
+  non-Development environments, stays silent, as do calls named only in
+  a comment or a string. C# fixtures extended and covered by selftest;
+  `scan --rules` lists DBG001 with `js,py,go,php,rb,cs`;
+  `CACHE_VERSION` 63.
+
 - **LOG002 ported to C# (fixes #703)** — `ILogger` extension methods (`LogTrace` / `LogDebug` / `LogInformation` / `LogWarning` / `LogError` / `LogCritical` on any receiver) and the static Serilog `Log.Verbose` / `Debug` / `Information` / `Warning` / `Error` / `Fatal` shape now fire LOG002 (medium, CWE-117) when user input is built into the message: `$"User login: {username}"` interpolation (including `$@"..."` / `@$"..."`), `"User login: " + username` concatenation, or a `string.Format(...)` build. A structured template with the value as a parameter (`LogInformation("User login: {Username}", username)`), a bare tainted variable, and a value sanitised with `.Replace("\n", "")` / `.Replace("\r", "")` or URL/HTML encoding stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists LOG002 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 61.
 
 - **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 59.

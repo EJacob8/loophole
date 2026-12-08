@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -446,7 +446,7 @@ PINNED_MATRIX = {
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
-    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
+    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "php"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
@@ -11010,14 +11010,16 @@ class TestCache(unittest.TestCase):
         cache entries started being validated (issue #727), and to 59 when
         CLEAR001 was ported to C# (issue #785), to 60 when
         SSH001 was ported to Rust (issue #784), and to 61 when
-        LOG002 was ported to C# (issue #703), and to 62 when
+        LOG002 was ported to C# (issue #703), to 62 when
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
-        names (issue #769); the version-3 rejection
+        names (issue #769), and to 63 when DBG001 was ported
+        to C# (issue #783); the version-3 rejection
         behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 62,
-                         "CACHE_VERSION must be 62 after the "
+        self.assertEqual(loophalt.CACHE_VERSION, 63,
+                         "CACHE_VERSION must be 63 after the "
+                         "DBG001 C# port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
@@ -12979,6 +12981,75 @@ class TestDbg001Ruby(unittest.TestCase):
         self.assertEqual(
             self._dbg001_lines(src, name="production.rb",
                                subdir="environments"), [1])
+
+
+class TestDbg001CSharp(unittest.TestCase):
+    """Issue #783: DBG001 ported to C# — the ASP.NET Core developer
+    exception page wired without an environment gate."""
+
+    def _dbg001_lines(self, src, name="Program.cs"):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, name)
+            with open(path, "w") as fh:
+                fh.write(src)
+            _, findings = scan(path)
+        return sorted(f["line"] for f in findings
+                      if f["rule_id"] == "DBG001")
+
+    def test_unconditional_call_flagged(self):
+        src = ("var app = builder.Build();\n"
+               "app.UseDeveloperExceptionPage();\n"
+               "app.Run();\n")
+        self.assertEqual(self._dbg001_lines(src), [2])
+
+    def test_development_gated_call_stays_clean(self):
+        src = ("if (app.Environment.IsDevelopment())\n"
+               "{\n"
+               "    app.UseDeveloperExceptionPage();\n"
+               "}\n"
+               "if (builder.Environment.IsDevelopment()) "
+               "{ app.UseDeveloperExceptionPage(); }\n"
+               "if (app.Environment.IsDevelopment())\n"
+               "    app.UseDeveloperExceptionPage();\n")
+        self.assertEqual(self._dbg001_lines(src), [])
+
+    def test_negated_and_else_branches(self):
+        negated = ("if (!app.Environment.IsDevelopment())\n"
+                   "{\n"
+                   "    app.UseDeveloperExceptionPage();\n"
+                   "}\n")
+        self.assertEqual(self._dbg001_lines(negated), [3])
+        else_of_negated = (
+            "if (!app.Environment.IsDevelopment())\n"
+            "{\n"
+            "    app.UseExceptionHandler(\"/Error\");\n"
+            "}\n"
+            "else\n"
+            "{\n"
+            "    app.UseDeveloperExceptionPage();\n"
+            "}\n")
+        self.assertEqual(self._dbg001_lines(else_of_negated), [])
+        else_of_development = (
+            "if (app.Environment.IsDevelopment()) "
+            "{ app.UseRouting(); } "
+            "else { app.UseDeveloperExceptionPage(); }\n")
+        self.assertEqual(self._dbg001_lines(else_of_development), [1])
+
+    def test_call_after_gated_block_and_early_return(self):
+        after = ("if (app.Environment.IsDevelopment())\n"
+                 "{\n"
+                 "    app.UseRouting();\n"
+                 "}\n"
+                 "app.UseDeveloperExceptionPage();\n")
+        self.assertEqual(self._dbg001_lines(after), [5])
+        early = ("if (!app.Environment.IsDevelopment()) return;\n"
+                 "app.UseDeveloperExceptionPage();\n")
+        self.assertEqual(self._dbg001_lines(early), [])
+
+    def test_commented_and_quoted_calls_stay_clean(self):
+        src = ("// app.UseDeveloperExceptionPage();\n"
+               "var example = \"app.UseDeveloperExceptionPage()\";\n")
+        self.assertEqual(self._dbg001_lines(src), [])
 
 
 class TestCWE(unittest.TestCase):
