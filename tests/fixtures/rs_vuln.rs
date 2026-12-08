@@ -225,3 +225,12 @@ impl ServerCertVerifier for AcceptAllVerifier {
         Ok(ServerCertVerified::assertion())
     }
 }
+
+// SSH001 (issue #784): ssh2 handshake with no host-key verification.
+fn connect_unverified() {
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap(); // SSH001
+    let mut channel = sess.channel_session().unwrap();
+    channel.exec("id").unwrap();
+}
