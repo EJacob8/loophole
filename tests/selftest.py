@@ -11010,12 +11010,16 @@ class TestCache(unittest.TestCase):
         cache entries started being validated (issue #727), and to 59 when
         CLEAR001 was ported to C# (issue #785), to 60 when
         SSH001 was ported to Rust (issue #784), and to 61 when
-        LOG002 was ported to C# (issue #703); the version-3
-        rejection behaviour is unchanged."""
+        LOG002 was ported to C# (issue #703), and to 62 when
+        SEC001/SEC002 learned numeric/`_N`-suffixed secret
+        names (issue #769); the version-3 rejection
+        behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 61,
-                         "CACHE_VERSION must be 61 after the LOG002 C# "
+        self.assertEqual(loophalt.CACHE_VERSION, 62,
+                         "CACHE_VERSION must be 62 after the "
+                         "SEC001/SEC002 suffixed-name fix (issue #769) "
+                         "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
                          "port (issue #784) landed on top of the CLEAR001 "
                          "C# port (issue #785) landed on top of cache-entry "
@@ -15300,6 +15304,208 @@ class TestIssue722Plg001(unittest.TestCase):
         ):
             self.assertEqual(self._scan_go(code), [],
                              "expected no PLG001 for:\n" + code)
+
+
+class TestIssue769Sec001Sec002SuffixedNames(unittest.TestCase):
+    """Issue #769: SEC001/SEC002 miss hardcoded secrets whose variable
+    name carries a numeric or `_N` suffix (`password2`, `password_2`,
+    `api_key2`, `api_key_2`, `access_token1`, `passwd1`, `pwd2`, ...).
+    The name patterns now allow only a digit / `_digits` suffix before
+    the operator, so a plural list name (`api_keys`) and a different
+    identifier (`password_hash`, `passwordHash`) stay silent, and
+    placeholder values stay excluded."""
+
+    @staticmethod
+    def _scan_source(code, suffix):
+        with tempfile.NamedTemporaryFile(suffix=suffix, mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return findings
+
+    @staticmethod
+    def _scan_named(name, code):
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, name)
+            with open(target, "w") as fh:
+                fh.write(code)
+            _code, findings = scan(target)
+        return findings
+
+    @staticmethod
+    def _by_rule(findings):
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        return by_rule
+
+    def test_suffixed_names_fire_python(self):
+        code = (
+            'password = "hunter2secret"\n'           # 1 SEC002
+            'password2 = "hunter2secret"\n'          # 2 SEC002
+            'password_2 = "hunter2secret"\n'         # 3 SEC002
+            'my_password2 = "hunter2secret"\n'       # 4 SEC002
+            'db_password = "hunter2secret"\n'        # 5 SEC002
+            'passwd1 = "hunter2secret"\n'            # 6 SEC002
+            'pwd2 = "hunter2secret"\n'               # 7 SEC002
+            'api_key = "AK-live-7h6g5f4d3s2a1q0w9e"\n'   # 8 SEC001
+            'api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 9 SEC001
+            'api_key_2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n' # 10 SEC001
+            'access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 11 SEC001
+            'secret_token2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 12 SEC001
+        )
+        by_rule = self._by_rule(self._scan_source(code, ".py"))
+        self.assertEqual(sorted(by_rule.get("SEC002", [])), [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(sorted(by_rule.get("SEC001", [])), [8, 9, 10, 11, 12])
+
+    def test_suffixed_names_fire_javascript(self):
+        code = (
+            'const password = "hunter2secret";\n'     # 1 SEC002
+            'const password2 = "hunter2secret";\n'    # 2 SEC002
+            'const password_2 = "hunter2secret";\n'   # 3 SEC002
+            'const passwd1 = "hunter2secret";\n'      # 4 SEC002
+            'const pwd2 = "hunter2secret";\n'         # 5 SEC002
+            'const api_key = "AK-live-7h6g5f4d3s2a1q0w9e";\n'   # 6 SEC001
+            'const api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 7 SEC001
+            'const api_key_2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n' # 8 SEC001
+            'const access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 9 SEC001
+            'const secret_token2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 10 SEC001
+        )
+        by_rule = self._by_rule(self._scan_source(code, ".js"))
+        self.assertEqual(sorted(by_rule.get("SEC002", [])), [1, 2, 3, 4, 5])
+        self.assertEqual(sorted(by_rule.get("SEC001", [])), [6, 7, 8, 9, 10])
+
+    def test_suffixed_names_fire_go_php_cs_rust(self):
+        cases = (
+            (".go",
+             'package main\n'
+             '\n'
+             'var password2 = "hunter2secret"\n'        # 3 SEC002
+             'var password_2 = "hunter2secret"\n'       # 4 SEC002
+             'var passwd1 = "hunter2secret"\n'          # 5 SEC002
+             'var api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 6 SEC001
+             'var access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 7 SEC001
+             'var secret_token2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n',  # 8 SEC001
+             [3, 4, 5], [6, 7, 8]),
+            (".php",
+             '<?php\n'
+             '$password2 = "hunter2secret";\n'          # 2 SEC002
+             '$password_2 = "hunter2secret";\n'         # 3 SEC002
+             '$passwd1 = "hunter2secret";\n'            # 4 SEC002
+             '$api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 5 SEC001
+             '$api_key_2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n' # 6 SEC001
+             '$access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 7 SEC001
+             '$secret_token2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n',  # 8 SEC001
+             [2, 3, 4], [5, 6, 7, 8]),
+            (".cs",
+             'var password2 = "hunter2secret";\n'       # 1 SEC002
+             'var password_2 = "hunter2secret";\n'      # 2 SEC002
+             'string api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 3 SEC001
+             'string access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 4 SEC001
+             'string secret_token2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n',  # 5 SEC001
+             [1, 2], [3, 4, 5]),
+            (".rs",
+             'fn main() {\n'
+             '    let password2 = "hunter2secret";\n'   # 2 SEC002
+             '    let password_2: &str = "hunter2secret";\n'  # 3 SEC002
+             '    let pwd2 = "hunter2secret";\n'        # 4 SEC002
+             '    let api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 5 SEC001
+             '    let api_key_2: &str = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 6 SEC001
+             '    let access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e";\n'  # 7 SEC001
+             '}\n',
+             [2, 3, 4], [5, 6, 7]),
+        )
+        for suffix, code, sec002_lines, sec001_lines in cases:
+            with self.subTest(suffix=suffix):
+                by_rule = self._by_rule(self._scan_source(code, suffix))
+                self.assertEqual(sorted(by_rule.get("SEC002", [])),
+                                 sec002_lines, suffix)
+                self.assertEqual(sorted(by_rule.get("SEC001", [])),
+                                 sec001_lines, suffix)
+
+    def test_suffixed_names_fire_ruby(self):
+        code = (
+            'password2 = "hunter2secret"\n'                    # 1 SEC002
+            'password_2 = "hunter2secret"\n'                   # 2 SEC002
+            'config[:password2] = "hunter2-hunter2"\n'         # 3 SEC002
+            'smtp = { password_2: "hunter2secret" }\n'         # 4 SEC002
+            'api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'        # 5 SEC001
+            'api_key_2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'       # 6 SEC001
+            'config[:access_token1] = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 7 SEC001
+            'opts = { :secret_token2 => "AK-live-7h6g5f4d3s2a1q0w9e" }\n'  # 8 SEC001
+        )
+        by_rule = self._by_rule(self._scan_source(code, ".rb"))
+        self.assertEqual(sorted(by_rule.get("SEC002", [])), [1, 2, 3, 4])
+        self.assertEqual(sorted(by_rule.get("SEC001", [])), [5, 6, 7, 8])
+
+    def test_suffixed_names_fire_iac(self):
+        cases = (
+            ("x.tf",
+             'password2 = "hunter2secret"\n'          # 1 SEC002
+             'password_2 = "hunter2secret"\n'         # 2 SEC002
+             'api_key2 = "AK-live-7h6g5f4d3s2a1q0w9e"\n'  # 3 SEC001
+             'access_token1 = "AK-live-7h6g5f4d3s2a1q0w9e"\n',  # 4 SEC001
+             [1, 2], [3, 4]),
+            ("x.yaml",
+             'password2: hunter2secret\n'             # 1 SEC002
+             'password_2: hunter2secret\n'            # 2 SEC002
+             'api_key_2: AK-live-7h6g5f4d3s2a1q0w9e\n'  # 3 SEC001
+             'access_token1: AK-live-7h6g5f4d3s2a1q0w9e\n',  # 4 SEC001
+             [1, 2], [3, 4]),
+            ("Dockerfile",
+             'FROM alpine\n'
+             'ENV PASSWORD2=hunter2secret\n'          # 2 SEC002
+             'ENV PASSWORD_2=hunter2secret\n'         # 3 SEC002
+             'ENV API_KEY_2=AK-live-7h6g5f4d3s2a1q0w9e\n'  # 4 SEC001
+             'ENV ACCESS_TOKEN1=AK-live-7h6g5f4d3s2a1q0w9e\n',  # 5 SEC001
+             [2, 3], [4, 5]),
+        )
+        for name, code, sec002_lines, sec001_lines in cases:
+            with self.subTest(case=name):
+                by_rule = self._by_rule(self._scan_named(name, code))
+                self.assertEqual(sorted(by_rule.get("SEC002", [])),
+                                 sec002_lines, name)
+                self.assertEqual(sorted(by_rule.get("SEC001", [])),
+                                 sec001_lines, name)
+
+    def test_plural_and_hash_names_stay_silent(self):
+        cases = (
+            (".py",
+             'api_keys = ["AK-live-7h6g5f4d3s2a1q0w9e"]\n'
+             'password_hash = "hunter2secret"\n'
+             'passwordHash = "hunter2secret"\n'
+             'passwords = "hunter2secret"\n'),
+            (".js",
+             'const api_keys = ["AK-live-7h6g5f4d3s2a1q0w9e"];\n'
+             'const password_hash = "hunter2secret";\n'
+             'const passwordHash = "hunter2secret";\n'),
+            (".php",
+             '<?php\n'
+             '$api_keys = ["AK-live-7h6g5f4d3s2a1q0w9e"];\n'
+             '$password_hash = "hunter2secret";\n'),
+            (".rb",
+             'password_hash = "hunter2secret"\n'
+             'api_keys = ["AK-live-7h6g5f4d3s2a1q0w9e"]\n'
+             'passwordHash = "hunter2secret"\n'),
+        )
+        for suffix, code in cases:
+            with self.subTest(suffix=suffix):
+                by_rule = self._by_rule(self._scan_source(code, suffix))
+                self.assertEqual(by_rule.get("SEC001", []), [], suffix)
+                self.assertEqual(by_rule.get("SEC002", []), [], suffix)
+
+    def test_placeholder_values_stay_excluded(self):
+        code = (
+            'password2 = "example"\n'
+            'api_key2 = "test-key-123456"\n'
+        )
+        by_rule = self._by_rule(self._scan_source(code, ".py"))
+        self.assertEqual(by_rule.get("SEC001", []), [])
+        self.assertEqual(by_rule.get("SEC002", []), [])
 
 
 if __name__ == "__main__":
