@@ -269,3 +269,9 @@ open(safe_path)  # clean: sanitize() may validate
 escaped_path = escape(raw_name)
 open(escaped_path)  # clean: escape() may validate
 
+
+# --- Issue #723: a literal library path is a fixed dependency, not a risk ---
+import ctypes
+
+_lib = ctypes.CDLL("libm.so.6")  # clean: fixed path
+ctypes.cdll.LoadLibrary("libc.so.6")  # clean: fixed path

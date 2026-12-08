@@ -419,3 +419,10 @@ req_args = request.args
 aliased = req_args.get("x")
 open(aliased)  # PATH001
 
+
+# --- Issue #723: LIB001 — native library loaded from a user-controlled path ---
+import ctypes
+
+ctypes.CDLL(request.args.get("lib"))  # LIB001
+user_lib = request.form["lib"]  # tainted
+ctypes.cdll.LoadLibrary(user_lib)  # LIB001

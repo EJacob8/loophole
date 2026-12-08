@@ -234,3 +234,12 @@ fn connect_unverified() {
     let mut channel = sess.channel_session().unwrap();
     channel.exec("id").unwrap();
 }
+
+// CRY004 (issue #698): hardcoded IV in cbc::Encryptor / Decryptor.
+fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
+    let _e1 = cbc::Encryptor::new(key, GenericArray::from_slice(b"1234567890123456")); // CRY004
+    let _e2 = cbc::Decryptor::new(key, b"1234567890123456".into()); // CRY004
+    let _e3 = Encryptor::new(key, [0u8; 16].into()); // CRY004
+    let _e4 = cbc::Encryptor::new_from_slices(key, b"1234567890123456"); // CRY004
+    let _e5 = Encryptor::new(key, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into()); // CRY004
+}

@@ -63,6 +63,7 @@ from datetime import datetime, timezone
 import fnmatch
 from functools import lru_cache
 import hashlib
+import hmac
 import html
 import json
 import math
@@ -172,10 +173,19 @@ VERSION = "1.4.0"
 # v55: SSTI001 now checks Rust files (issue #706), so previously silent
 # Tera / Handlebars template renders with user-controlled input are now
 # reported.
-# v56: SSH001 now checks Rust files (issue #784), so previously silent
+# v56: MASS001 now checks Go files (issue #714), so previously silent
+# gin ShouldBindJSON / json.Decode / json.Unmarshal binds of the request
+# body straight into a DB model are now reported and caches need
+# rescanning.
+# v57: CRY004 now checks Rust files (issue #698), so previously silent
+# hardcoded IVs in cbc::Encryptor / Decryptor construction are now reported.
+# v58: cache entries carry a digest over their findings payload and are
+# validated on replay (issue #727), so an entry written before this
+# version has no digest and is a cache miss anyway.
+# v60: SSH001 now checks Rust files (issue #784), so previously silent
 # ssh2 Session::handshake calls with no host-key verification are now
 # reported.
-CACHE_VERSION = 56
+CACHE_VERSION = 60
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6885,6 +6895,21 @@ def _cry004_cwe(ctx, lineno, line, algorithm=_CRY004_NO_ALGORITHM):
 
 def rule_CRY004(ctx):
     """Hardcoded initialization vector."""
+    # Rust: the RustCrypto `cbc` crate takes the IV as an explicit
+    # constructor argument — `Encryptor` / `Decryptor::new` (or
+    # `new_from_slices`), optionally `cbc::`-qualified and with a
+    # turbofish (`::<Aes128>`). The IV is the second argument, so the
+    # patterns require a comma before the literal: a byte-string /
+    # array literal in the FIRST argument is the key, not the IV.
+    # Fixed-byte forms are `GenericArray::from_slice(b"...")`,
+    # `b"...".into()`, `[0u8; 16]` repeats and `[1u8, 2u8, ...]`
+    # element lists. A variable IV, an OsRng / rand IV and a short
+    # (< 8 byte) literal stay silent, as does a multi-line call (the
+    # table is per-line, like the other branches). The segment between
+    # the comma and the literal excludes `)` and `/`, so a literal in
+    # a trailing comment cannot match.
+    _rs_new = (r"(?:cbc::)?(?:Encryptor|Decryptor)"
+               r"(?:::<[^>]*>)?::new(?:_from_slices)?\s*\(")
     pats = {
         "js": [r"(?i)\biv\s*=\s*['\"][0-9a-fA-F]{16,}['\"]"],
         "py": [r"(?i)\biv\s*=\s*[b]?['\"][^'\"]{8,}['\"]"],
@@ -6917,6 +6942,9 @@ def rule_CRY004(ctx):
                r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*(?:System\.)?Convert\.From(?:Base64|Hex)String\s*\(\s*@?\"(?:[^\"\\]|\\.){8,}\"",
                r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*new\s+byte\s*\[\s*\d*\s*\]\s*\{(?=[^}]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\}",
                r"(?:\.|\{\s*|,\s*)IV\s*=(?!=)\s*\[(?=[^\]]*\b(?:0[xX]0*[1-9a-fA-F]|0[bB][01]*1|[1-9]\d*)\b)(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*,?\s*\]"],
+        "rs": [_rs_new + r"[^;]*,[^;)/]*\bb\"(?:[^\"\\]|\\.){8,}\"",
+               _rs_new + r"[^;]*,[^;)/]*\[\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8\s*)?;\s*\d+\s*\]",
+               _rs_new + r"[^;]*,[^;)/]*\[\s*(?:\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*,){7,}\s*(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)\s*(?:u8)?\s*\]"],
     }
     findings = regex_rule(
         ctx, "CRY004", "medium", "Hardcoded IV", pats,
@@ -7067,6 +7095,85 @@ def rule_EVAL008(ctx):
                 "arbitrary code execution.",
                 "Never require or import a user-controlled module name. "
                 "Use an allowlist of permitted modules and load only those.",
+                taint=_taint_note(taint_var, taint_src, name)))
+    return out
+
+
+# ctypes loads a shared library and runs its initialisers, so a
+# user-controlled path is native code execution (issue #723). The
+# dynamic-argument test mirrors EVAL006: a bare literal path is fine,
+# anything interpolated, concatenated or tainted fires.
+_LIB001_SINKS = [
+    ("ctypes.CDLL", r"ctypes\s*\.\s*CDLL"),
+    ("ctypes.WinDLL", r"ctypes\s*\.\s*WinDLL"),
+    ("ctypes.cdll.LoadLibrary",
+     r"ctypes\s*\.\s*(?:cdll|windll|oledll)\s*\.\s*LoadLibrary"),
+    ("cdll.LoadLibrary", r"(?<![\w.])cdll\s*\.\s*LoadLibrary"),
+]
+
+
+def _lib001_dynamic(first, ctx, lineno):
+    """(taint_var, taint_src) for a run-time-chosen library path, else
+    (None, None).
+
+    A bare string literal is a fixed path; f-strings, %-formatting,
+    .format(), concatenation and a tainted value all mean the path is
+    chosen at run time (issue #723).
+    """
+    if is_string_literal(first) or is_single_string_literal(first):
+        return None, None
+    taint_var, taint_src = ctx.flow(first, lineno)
+    dynamic = (
+        re.match(r"""f['"]""", first) is not None
+        or re.search(r"""['"]\s*%\s*(\(|\w)""", first) is not None
+        or ".format(" in first
+        or re.search(r"""['"]\s*\+\s*|\+\s*['"]""", first) is not None
+        or first in ctx.formatted_at(lineno)
+    )
+    if not (dynamic or taint_var or taint_src):
+        return None, None
+    return taint_var, taint_src
+
+
+def rule_LIB001(ctx):
+    """Native library loaded from a user-controlled path (Python)."""
+    out = []
+    sinks = list(_LIB001_SINKS)
+    # `from ctypes import CDLL` puts the sink in the module namespace,
+    # where the qualified patterns above never see it. The bare forms
+    # are only added when that import exists, so an unrelated CDLL(...)
+    # call in some other code base stays silent.
+    if any(re.search(r"from\s+ctypes\s+import\b", line)
+           for line in ctx.lines):
+        sinks.append(("CDLL", r"(?<![\w.])CDLL"))
+        sinks.append(("LoadLibrary", r"(?<![\w.])LoadLibrary"))
+    for i, line in enumerate(ctx.lines, 1):
+        for name, pat in sinks:
+            if not _gated_search(pat + r"\s*\(", line):
+                continue
+            args = call_args(line, pat)
+            if args is None:
+                continue
+            first = _first_arg(args)
+            if first is None:
+                continue
+            first = first.strip()
+            if not first:
+                continue
+            taint_var, taint_src = _lib001_dynamic(first, ctx, i)
+            if taint_var is None and taint_src is None:
+                continue
+            out.append(ctx.hit(
+                "LIB001", "high",
+                "Native library loaded from a user-controlled path (Python)",
+                i,
+                "ctypes.CDLL() / CDLL.LoadLibrary() load a shared library "
+                "and run its initialisers with the process's privileges — a "
+                "path the user controls is arbitrary native code execution, "
+                "the same risk class as an unsafe deserializer.",
+                "Load only libraries from a fixed, allowlisted directory: "
+                "resolve the requested name against a hardcoded list and "
+                "reject anything else.",
                 taint=_taint_note(taint_var, taint_src, name)))
     return out
 
@@ -14080,6 +14187,94 @@ def _py_call_args_guarded(ctx, start_line, func_pat):
             yield good[m.start()], args
 
 
+def _go_call_args_guarded(ctx, start_line, func_pat):
+    """Yield (callee, args) for func_pat(...) calls starting on
+    start_line, skipping matches inside string literals or comments.
+
+    The Go twin of _py_call_args_guarded: _code_line strips // comments
+    (positions before the comment are unchanged, so the two finditer
+    passes zip onto the same offsets) and _in_string covers string
+    literals (and // comments) for the match start.
+    """
+    line = ctx.lines[start_line - 1]
+    code = _code_line(line, "go")
+    good = {m.start(): m.group(0)
+            for m in re.finditer(func_pat + r"\s*\(", code)
+            if not _in_string(code, m.start(), "go")}
+    if not good:
+        return
+    raw = list(re.finditer(func_pat + r"\s*\(", line))
+    args_list = list(_iter_call_args(ctx.lines, start_line, func_pat))
+    for m, args in zip(raw, args_list):
+        if m.start() in good:
+            yield good[m.start()], args
+
+
+# Go mass assignment (issue #714): a variable or declared type whose name
+# marks a dedicated input struct — the DTO only carries the permitted
+# fields, so binding into it is the safe shape.
+_MASS001_GO_DTO_RE = re.compile(r"(?i)(?:request|dto|input|form|payload)")
+# A request body as a json.NewDecoder argument (mirrors the Go taint
+# source at TAINT_SOURCES["go"]).
+_MASS001_GO_BODY_RE = r"(?:(?:r|req)\.Body|(?:c|ctx)\.Request\.Body)"
+
+
+def _mass001_go_declared_type(ctx, var, upto):
+    """Declared struct type of `var` from a `var x T` / `x := T{...}` /
+    `x := new(T)` line before `upto` in the enclosing function, else
+    None. A `var xs []T` slice has no single type and returns None."""
+    start = 0
+    for idx in range(upto - 2, -1, -1):
+        if _GO_FUNC_START_RE.match(_code_line(ctx.lines[idx], "go")):
+            start = idx + 1
+            break
+    found = None
+    name = re.escape(var)
+    for idx in range(start, upto - 1):
+        code = _code_line(ctx.lines[idx], "go")
+        m = re.search(r"\bvar\s+" + name + r"\s+\*?\s*([A-Za-z_][\w.]*)",  # loophalt: skip=REDOS002
+                      code)
+        if m:
+            found = m.group(1)
+            continue
+        m = re.search(r"\b" + name + r"\s*:=\s*&?\s*([A-Za-z_][\w.]*)\s*\{",  # loophalt: skip=REDOS002
+                      code)
+        if m:
+            found = m.group(1)
+            continue
+        m = re.search(r"\b" + name + r"\s*:=\s*new\s*\(\s*([A-Za-z_][\w.]*)",  # loophalt: skip=REDOS002
+                      code)
+        if m:
+            found = m.group(1)
+    return found
+
+
+def _mass001_go_body_bytes(ctx, expr, lineno):
+    """True if `expr` is request-body bytes: tainted via ctx.flow, or a
+    variable assigned from a request-body read. ctx.flow does not
+    resolve multi-value assignments (body, _ := io.ReadAll(r.Body)),
+    so the enclosing function is scanned directly for an assignment of
+    the variable from a `.Body` read as a fallback."""
+    taint_var, taint_src = ctx.flow(expr, lineno)
+    if taint_var or taint_src:
+        return True
+    bare = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*", expr)
+    if not bare:
+        return False
+    var = bare.group(1)
+    start = 0
+    for idx in range(lineno - 2, -1, -1):
+        if _GO_FUNC_START_RE.match(_code_line(ctx.lines[idx], "go")):
+            start = idx + 1
+            break
+    for idx in range(start, lineno - 1):
+        code = _code_line(ctx.lines[idx], "go")
+        if (re.search(r"\b" + re.escape(var) + r"\s*[,=:]", code)
+                and ".Body" in code):
+            return True
+    return False
+
+
 def rule_MASS001(ctx):
     """Rails mass assignment — model construction/update with raw params."""
     out = []
@@ -14157,6 +14352,78 @@ def rule_MASS001(ctx):
                     "request.POST / request.form / request.data / "
                     "request.json wholesale.",
                     taint=_taint_note(taint_var, taint_src, "update")))
+        return out
+    if ctx.lang == "go":
+        # Go (issue #714): gin ShouldBindJSON / Bind / ShouldBind and
+        # json.NewDecoder(...).Decode / json.Unmarshal bind the whole
+        # request body into a struct — if that struct is the GORM/DB
+        # model, an attacker sets any field (e.g. "is_admin": true) by
+        # adding it to the JSON. Go has no Strong Parameters equivalent,
+        # so the model takes every submitted field. Binding into a
+        # dedicated DTO/request struct (CreateUserRequest, ...Input,
+        # ...Form, ...Payload — by variable or declared-type name)
+        # stays silent: the DTO only carries the permitted fields and
+        # the handler copies those onto the model. A decoder held in a
+        # variable (dec := json.NewDecoder(r.Body)) counts the same as
+        # the inline chain, and a sink named only in a comment or a
+        # string stays silent.
+        dec_vars = set()
+        for line in ctx.lines:
+            code = _code_line(line, "go")
+            for m in re.finditer(
+                    r"(?<![A-Za-z0-9_])(\w+)\s*(?::=|=)\s*json\.NewDecoder\s*\(\s*"
+                    + _MASS001_GO_BODY_RE + r"\s*\)", code):
+                if not _in_string(code, m.start(), "go"):
+                    dec_vars.add(m.group(1))
+        call_pat = (
+            r"(?<![A-Za-z0-9_])(?:c|ctx)\.(?:ShouldBindJSON|ShouldBind|Bind)"
+            r"|json\.NewDecoder\s*\(\s*" + _MASS001_GO_BODY_RE + r"\s*\)\s*\.Decode"
+            r"|(?<![A-Za-z0-9_:])json\.Unmarshal")
+        if dec_vars:
+            call_pat += (r"|(?<![A-Za-z0-9_])(?:"
+                         + "|".join(sorted(dec_vars)) + r")\.Decode")
+        call_pat = "(?:" + call_pat + ")"
+        for i, line in enumerate(ctx.lines, 1):
+            for callee, args in _go_call_args_guarded(ctx, i, call_pat):
+                is_unmarshal = "Unmarshal" in callee
+                parts = _split_top_level_args(args)
+                if is_unmarshal and len(parts) < 2:
+                    continue
+                if not parts:
+                    continue
+                data_arg = parts[0].strip() if is_unmarshal else None
+                target_arg = (parts[1].strip() if is_unmarshal
+                              else parts[0].strip())
+                m = re.match(r"&\s*([A-Za-z_]\w*)", target_arg)
+                if not m:
+                    continue  # binding needs a pointer target
+                var = m.group(1)
+                if _MASS001_GO_DTO_RE.search(var):
+                    continue
+                dtype = _mass001_go_declared_type(ctx, var, i)
+                if dtype and _MASS001_GO_DTO_RE.search(dtype):
+                    continue
+                if is_unmarshal and not _mass001_go_body_bytes(
+                        ctx, data_arg, i):
+                    continue
+                sink_m = re.search(r"\.(\w+)\s*\($", callee)
+                sink = sink_m.group(1) if sink_m else callee
+                out.append(ctx.hit(
+                    "MASS001", "high",
+                    "Request body bound straight into a DB model", i,
+                    "ShouldBindJSON / Bind / json.Decode / json.Unmarshal "
+                    "decodes every JSON field of the request into the "
+                    "struct — if that struct is the GORM/DB model, an "
+                    "attacker sets any attribute the model accepts, "
+                    "including admin flags, by adding it to the request. "
+                    "Go has no Strong Parameters equivalent, so the model "
+                    "takes every submitted field.",
+                    "Bind into a dedicated input struct carrying only the "
+                    "permitted fields — var req CreateUserRequest; "
+                    "c.ShouldBindJSON(&req) — then copy those fields onto "
+                    "the model, never bind the request body straight into "
+                    "the model.",
+                    taint=_taint_note(None, "request body", sink)))
         return out
     for i, line in enumerate(ctx.lines, 1):
         for m, args in _rb_call_args(
@@ -15750,7 +16017,7 @@ RULES = [
     ("CRY006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY006),
     ("CRY007", ("js", "py", "cs", "php", "go", "rs"), rule_CRY007),
     ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
-    ("CRY004", ("js", "py", "go", "php", "rb", "cs"), rule_CRY004),
+    ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
     ("EVAL002", ("js",), rule_EVAL002),
     ("EVAL003", ("php",), rule_EVAL003),
@@ -15758,6 +16025,7 @@ RULES = [
     ("EVAL005", ("js",), rule_EVAL005),
     ("EVAL006", ("py",), rule_EVAL006),
     ("EVAL008", ("js",), rule_EVAL008),
+    ("LIB001", ("py",), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
     ("AUTH001", ("js", "py", "go", "php", "rb", "cs"), rule_AUTH001),
@@ -15803,7 +16071,7 @@ RULES = [
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
-    ("MASS001", ("rb", "py"), rule_MASS001),
+    ("MASS001", ("rb", "py", "go"), rule_MASS001),
     ("DISP001", ("rb", "php"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
@@ -15911,6 +16179,9 @@ RULE_CWE = {
     # Code / eval injection (CWE-95); PHP external variable
     # modification (CWE-473); template injection (CWE-1336).
     "EVAL001": "CWE-95", "EVAL002": "CWE-95", "EVAL003": "CWE-473", "EVAL004": "CWE-95", "EVAL005": "CWE-95", "EVAL006": "CWE-706", "EVAL008": "CWE-706", "EVAL009": "CWE-94", "SSTI001": "CWE-1336",
+    # Native library loaded from a user-controlled path (CWE-829:
+    # inclusion of functionality from an untrusted control sphere).
+    "LIB001": "CWE-829",
     "SSRF001": "CWE-918",
     "AUTH001": "CWE-306",
     "CORS001": "CWE-942", "CORS002": "CWE-942",
@@ -17282,10 +17553,48 @@ def iter_source_files(root, excludes, ignore_patterns=None, stats=None):
             yield p
 
 
-def _finding_from_dict(d):
-    """Rebuild a Finding from its to_dict() form, or None if malformed."""
+def _known_rule_ids(plan):
+    """Every rule id this run can emit: the built-in catalogue plus the
+    custom_rules declared by any config in the plan.
+
+    Replayed cache findings are checked against this set (issue #727):
+    a cache must not be able to report a rule the scanner does not
+    have, and a custom rule must keep working from cache.
+    """
+    ids = {rule[0] for rule in RULES}
+    for _root, config, _pats in plan:
+        if not config:
+            continue
+        for rule in config.get("custom_rules") or ():
+            if isinstance(rule, dict) and isinstance(rule.get("id"), str):
+                ids.add(rule["id"])
+    return ids
+
+
+def _finding_from_dict(d, known_ids=None):
+    """Rebuild a Finding from its to_dict() form, or None if malformed.
+
+    With `known_ids` (the rules of this run) the finding is also checked
+    against the catalogue: a cache entry carrying an unknown rule id is
+    rejected instead of replayed (issue #727).
+    """
     if not isinstance(d, dict):
         return None
+    rule_id = d.get("rule_id")
+    if not isinstance(rule_id, str):
+        return None
+    if known_ids is not None and rule_id not in known_ids:
+        return None
+    severity = d.get("severity")
+    if severity not in SEV_ORDER:
+        return None
+    if not isinstance(d.get("path"), str):
+        return None
+    if not isinstance(d.get("line"), int) or d["line"] < 1:
+        return None
+    for field in ("title", "snippet", "why", "fix"):
+        if not isinstance(d.get(field), str):
+            return None
     try:
         # A stored per-finding CWE override (e.g. COOKIE001 CWE-1004)
         # is restored only if well-formed; anything else falls back
@@ -17312,7 +17621,7 @@ def _finding_from_dict(d):
         call = d.get("call")
         if not isinstance(call, str):
             call = None
-        return Finding(d["rule_id"], d["severity"], d["title"], d["path"],
+        return Finding(rule_id, severity, d["title"], d["path"],
                        d["line"], d["snippet"], d["why"], d["fix"],
                        d.get("taint_flow"), cwe=cwe, trace=trace, call=call)
     except (KeyError, TypeError):
@@ -17377,13 +17686,56 @@ def load_cache(path, config_hash):
     return entries if isinstance(entries, dict) else {}
 
 
+def _cache_entry_digest(findings):
+    """Digest over a cache entry's findings payload (issue #727).
+
+    The cache file is untrusted input: --cache is commonly pointed at a
+    file restored from shared storage or committed to the repository, so
+    a cache written elsewhere can be edited between two runs. Replaying
+    its findings verbatim let such an edit hide a real finding (empty
+    the list) or invent one (rewrite the rule id). The digest turns an
+    edited payload into a cache miss, i.e. a full rescan.
+
+    Set LOOPHALT_CACHE_KEY to key the digest with a secret the cache
+    file does not carry: anyone who can read the cache can then no
+    longer recompute a valid digest for a payload they forged.
+    """
+    secret = os.environ.get("LOOPHALT_CACHE_KEY", "")
+    blob = json.dumps(findings, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(
+        (secret + "\0" + blob).encode("utf-8")).hexdigest()
+
+
+def _cache_entry_digest_ok(entry):
+    """True when the entry's findings still match its own digest."""
+    digest = entry.get("digest")
+    findings = entry.get("findings")
+    if not isinstance(digest, str) or not isinstance(findings, list):
+        return False
+    return hmac.compare_digest(digest, _cache_entry_digest(findings))
+
+
 def save_cache(path, entries, config_hash):
     """Write the cache atomically (temp file + rename in the same
     directory). A cache that cannot be written is a warning, never a
-    failed scan."""
+    failed scan.
+
+    Every entry is signed on the way out, so reading it back can tell a
+    payload this scanner wrote from one edited afterwards (issue #727).
+    """
+    signed = {}
+    for file_path, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        findings = entry.get("findings")
+        if not isinstance(findings, list):
+            continue
+        entry = dict(entry)
+        entry["digest"] = _cache_entry_digest(findings)
+        signed[file_path] = entry
     data = {"tool": "loophalt", "version": VERSION,
             "cache_version": CACHE_VERSION,
-            "config": config_hash, "entries": entries}
+            "config": config_hash, "entries": signed}
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -17552,6 +17904,7 @@ def _scan_roots(plan, excludes, cache_path=None, stats=None,
                 [[os.path.abspath(root), cfg]
                  for root, cfg, _pats in plan])
         cache = load_cache(cache_path, config_hash)
+    known_ids = _known_rule_ids(plan)
     kept = {}  # entries for files seen on this run only (prunes deletions)
     # resolved path -> config fingerprints it was scanned under by
     # earlier roots; a later root with the same config reuses those
@@ -17586,8 +17939,9 @@ def _scan_roots(plan, excludes, cache_path=None, stats=None,
             entry = cache.get(path) if key is not None else None
             if (isinstance(entry, dict) and entry.get("key") == key
                     and entry.get("cfg", eff) == eff
-                    and isinstance(entry.get("findings"), list)):
-                restored = [_finding_from_dict(d)
+                    and isinstance(entry.get("findings"), list)
+                    and _cache_entry_digest_ok(entry)):
+                restored = [_finding_from_dict(d, known_ids)
                             for d in entry["findings"]]
                 if all(f is not None for f in restored):
                     findings.extend(restored)
@@ -17618,8 +17972,8 @@ def _scan_roots(plan, excludes, cache_path=None, stats=None,
         for (path, _config, eff, key), (dicts, errors) in zip(
                 todo, parallel):
             _rule_errors.extend(errors)
-            fresh = [f for f in (_finding_from_dict(d) for d in dicts)
-                     if f is not None]
+            fresh = [f for f in (_finding_from_dict(d, known_ids)
+                                 for d in dicts) if f is not None]
             findings.extend(fresh)
             if cache_path and key is not None:
                 kept[path] = {"key": key, "cfg": eff, "findings": dicts}
@@ -18033,6 +18387,12 @@ _HTML_CSS = (
 def write_html(findings, out_path):
     """Self-contained HTML report: findings grouped by severity."""
     esc = html.escape
+    # Same treatment as _junit_text, one writer over: control characters other
+    # than tab/LF/CR are parse errors in HTML too, and html.escape leaves them
+    # untouched, so a snippet carrying one (e.g. \x01 in a string literal)
+    # landed raw in the report (#772). Render them as visible backslash
+    # escapes, the way the JUnit writer has since #204.
+    clean = lambda text: _junit_text(text)  # noqa: E731
     counts = {s: sum(1 for f in findings if f.severity == s)
               for s in SEVERITIES}
     summary = ", ".join(f"{counts[s]} {s}" for s in SEVERITIES
@@ -18058,10 +18418,10 @@ def write_html(findings, out_path):
             parts.append(f'<p class="loc">{esc(f.path)}:{f.line}</p>')
             if f.cwe:
                 parts.append(f'<p class="cwe">CWE: {esc(f.cwe)}</p>')
-            parts.append(f"<pre>{esc(f.snippet)}</pre>")
+            parts.append(f"<pre>{esc(clean(f.snippet))}</pre>")
             if f.taint:
                 parts.append(f'<p class="taint">taint: '
-                             f"{esc(f.taint)}</p>")
+                             f"{esc(clean(f.taint))}</p>")
             parts.append(f"<p><strong>Why:</strong> {esc(f.why)}</p>")
             parts.append(f"<p><strong>Fix:</strong> {esc(f.fix)}</p>")
             parts.append("</div>")
