@@ -426,3 +426,33 @@ import ctypes
 ctypes.CDLL(request.args.get("lib"))  # LIB001
 user_lib = request.form["lib"]  # tainted
 ctypes.cdll.LoadLibrary(user_lib)  # LIB001
+# --- Issue #359: DISP001 ported to Python (getattr / setattr on user input) ---
+import operator
+
+
+@app.route('/dispatch')
+def dispatch(request):
+    method = request.args.get("method")  # tainted
+    result = getattr(obj, method)()  # DISP001 (tainted var)
+    return result
+
+
+@app.route('/set-attr')
+def set_attr(request):
+    setattr(obj, request.args.get("attr"), value)  # DISP001 (direct source)
+    return "ok"
+
+
+def dispatch_dynamic(request):
+    method = request.args.get("method")  # tainted
+    result = getattr(obj, "run_" + method)()  # DISP001 (concatenated)
+    fn = getattr(obj, f"do_{method}")  # DISP001 (interpolated)
+    return result, fn
+
+
+def dispatch_dunder(request):
+    method = request.args.get("method")  # tainted
+    obj.__getattribute__(method)  # DISP001
+    obj.__setattr__(method, 1)  # DISP001
+    get = operator.attrgetter(method)  # DISP001
+    return get
