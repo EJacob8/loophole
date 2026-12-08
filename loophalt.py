@@ -199,12 +199,15 @@ VERSION = "1.4.0"
 # v65: DISP001 now checks Python files (issue #359), so previously silent
 # getattr / setattr calls with user-controlled attribute names are now
 # reported and caches need rescanning.
-# v66: CMD003 no longer fires on a command variable whose last
+# v66: AUTH001 now checks Rust files (issue #775), so previously silent
+# axum / actix-web admin routes without auth middleware are now reported
+# and caches need rescanning.
+# v67: CMD003 no longer fires on a command variable whose last
 # assignment is a string literal (issue #391), and CMD002's
 # shell-safe check now treats a later augmented assignment as
 # unknown — so previously flagged literal commands are now silent
 # and caches need rescanning.
-CACHE_VERSION = 66
+CACHE_VERSION = 67
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -8678,6 +8681,314 @@ def _auth001_rb(ctx):
     return out
 
 
+# Rust branch of AUTH001 (axum / actix-web).
+_AUTH001_RS_AUTH = re.compile(
+    r"(?i)(auth|jwt|session|login|oauth|oidc|verify_?token|"
+    r"ensure_?auth|check_?auth|require_?auth|is_?authenticated|passport)")
+_AUTH001_RS_ROUTE = re.compile(r"\.route\s*\(\s*\"([^\"]*)\"")
+_AUTH001_RS_STATIC_ROUTE = re.compile(r"Router::route\s*\(\s*\"([^\"]*)\"")
+_AUTH001_RS_RESOURCE = re.compile(r"web::resource\s*\(\s*\"([^\"]*)\"")
+_AUTH001_RS_SCOPE = re.compile(r"web::scope\s*\(\s*\"([^\"]*)\"")
+_AUTH001_RS_NEST = re.compile(r"\.nest\s*\(\s*\"([^\"]*)\"\s*,\s*(\w+)")
+_AUTH001_RS_LAYER_ARGS = re.compile(r"\.(?:layer|route_layer|wrap)\s*\(([^)]*)\)")
+_AUTH001_RS_LET = re.compile(
+    r"^\s*let\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*(.*)$")
+_AUTH001_RS_METHOD_ROUTER = re.compile(
+    r"\b(?:get|post|put|patch|delete|head|options)\s*\(")
+
+
+def _auth001_rs_blank_strings(text):
+    """`text` with double-quoted string contents replaced by spaces.
+
+    Same length as the input, so offsets stay aligned — unlike
+    ``_strip_strings``. Escapes and ``r\"...\"`` / ``r#\"...\"#`` raw
+    strings are handled; a path like ``"/admin/authors"`` must not
+    read as auth middleware.
+    """
+    out = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "r" and i + 1 < n and text[i + 1] in '"#':
+            j = i + 1
+            hashes = 0
+            while j < n and text[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and text[j] == '"':
+                close = '"' + "#" * hashes
+                k = text.find(close, j + 1)
+                if k < 0:
+                    for t in range(j + 1, n):
+                        out[t] = " "
+                    break
+                for t in range(j + 1, k):
+                    out[t] = " "
+                i = k + len(close)
+                continue
+            i += 1
+            continue
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    break
+                j += 1
+            for t in range(i + 1, j):
+                out[t] = " "
+            i = j + 1 if j < n else n
+            continue
+        i += 1
+    return "".join(out)
+
+
+def _auth001_rs_call_span(text, open_idx):
+    """Index just past the ')' matching the '(' at open_idx, or None."""
+    depth = 0
+    for j in range(open_idx, len(text)):
+        ch = text[j]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return None
+
+
+def _auth001_rs_local_spans(text):
+    """Paren spans of route registrations and method-router calls.
+
+    A layer chained directly onto a method router (``get(h).layer(..)``)
+    extends that method router's span: it applies to that route only,
+    while a layer chained onto the router itself applies to every route
+    in the chain.
+    """
+    spans = []
+    for pat in (_AUTH001_RS_ROUTE, _AUTH001_RS_STATIC_ROUTE,
+                _AUTH001_RS_RESOURCE):
+        for m in pat.finditer(text):
+            op = text.find("(", m.start())
+            if op < 0:
+                continue
+            close = _auth001_rs_call_span(text, op)
+            spans.append((op, close if close is not None else len(text)))
+    for m in _AUTH001_RS_METHOD_ROUTER.finditer(text):
+        op = text.find("(", m.start())
+        close = _auth001_rs_call_span(text, op)
+        end = close if close is not None else len(text)
+        while True:
+            lm = re.match(r"\s*\.(?:layer|route_layer)\s*\(", text[end:])
+            if not lm:
+                break
+            op2 = text.find("(", end + lm.start())
+            close2 = _auth001_rs_call_span(text, op2)
+            end = close2 if close2 is not None else len(text)
+        spans.append((op, end))
+    return spans
+
+
+def _auth001_rs_chain(ctx, i):
+    """Chain text around line i (1-based) plus its first line number.
+
+    A route registration may span lines (``Router::new()`` on one line,
+    ``.route(...)`` and ``.layer(...)`` on the next), so join the chained
+    lines before and after the route line: backwards while the first
+    line is a chained call, forwards while parens stay open or the next
+    line is a chained call. A line ending in ``;`` ends the chain.
+    """
+    lines = [_code_line(l, "rs") for l in ctx.lines]
+    start = i - 1
+    while start > 0:
+        if not lines[start].strip().startswith("."):
+            break
+        prev = lines[start - 1].strip()
+        if not prev or prev.endswith((";", "{", "}")):
+            break
+        start -= 1
+    end = i - 1
+    while True:
+        text = "\n".join(lines[start:end + 1])
+        stripped = _auth001_rs_blank_strings(text)
+        if stripped.rstrip().endswith(";"):
+            break
+        if end + 1 >= len(lines):
+            break
+        nxt = lines[end + 1].strip()
+        if not nxt:
+            break
+        depth = (stripped.count("(") + stripped.count("[")
+                 + stripped.count("{") - stripped.count(")")
+                 - stripped.count("]") - stripped.count("}"))
+        if depth > 0 or nxt.startswith("."):
+            end += 1
+            continue
+        break
+    return "\n".join(lines[start:end + 1]), start + 1
+
+
+def _auth001_rs(ctx):
+    """Rust branch of AUTH001: axum / actix-web routes.
+
+    Two passes: first collect router/scope variables — a ``let`` binding
+    (or a later ``.layer`` / ``.wrap`` / ``.nest`` / ``.merge`` call)
+    that puts auth middleware on a router, or mounts a router under a
+    sensitive prefix; then scan ``.route(...)`` / ``Router::route(...)``
+    / ``web::resource(...)`` registrations, resolving each route's full
+    path through an inline ``web::scope`` / ``.nest`` prefix or its
+    receiver variable, and flag sensitive paths with no auth-shaped
+    middleware on the route, in its chain, or on its router.
+    """
+    out = []
+    authed = set()
+    prefix_of = {}
+    for raw in ctx.lines:
+        code = _code_line(raw, "rs")
+        stripped = _auth001_rs_blank_strings(code)
+        lm = _AUTH001_RS_LET.match(code)
+        var = lm.group(1) if lm else None
+        rest = lm.group(2) if lm else code
+        if var:
+            sm = _AUTH001_RS_SCOPE.search(rest)
+            if sm:
+                prefix_of[var] = sm.group(1)
+            am = re.match(r"^\s*(\w+)\s*;?\s*$",
+                          _auth001_rs_blank_strings(rest))
+            if am:
+                if am.group(1) in prefix_of:
+                    prefix_of[var] = prefix_of[am.group(1)]
+                if am.group(1) in authed:
+                    authed.add(var)
+        # a layer counts as router-level only outside a route / method
+        # router call: ``get(h).layer(AuthLayer)`` protects one route
+        spans = _auth001_rs_local_spans(_auth001_rs_blank_strings(rest))
+        for lmatch in _AUTH001_RS_LAYER_ARGS.finditer(
+                _auth001_rs_blank_strings(rest)):
+            if not _AUTH001_RS_AUTH.search(lmatch.group(1)):
+                continue
+            if any(a <= lmatch.start() < b for a, b in spans):
+                continue
+            if var:
+                authed.add(var)
+                # ``let layered = app.layer(AuthLayer)`` layers the
+                # router the call was made on, so its earlier routes
+                # are covered too — and the new binding carries the
+                # layered router forward
+                rm = re.search(r"(\w+)\.(?:layer|route_layer|wrap)\s*\(",
+                               rest)
+                if rm:
+                    authed.add(rm.group(1))
+            else:
+                rm = re.search(r"(\w+)\.(?:layer|route_layer|wrap)\s*\(",
+                               rest)
+                if rm:
+                    authed.add(rm.group(1))
+        nm = _AUTH001_RS_NEST.search(rest)
+        if nm:
+            prefix_of[nm.group(2)] = (nm.group(1)
+                                      + prefix_of.get(nm.group(2), ""))
+        mm = re.search(r"(\w+)\.merge\s*\(\s*(\w+)\s*\)", rest)
+        if mm:
+            prefix_of[mm.group(2)] = (prefix_of.get(mm.group(1), "")
+                                      + prefix_of.get(mm.group(2), ""))
+    seen = set()
+    for i, raw in enumerate(ctx.lines, 1):
+        code = _code_line(raw, "rs")
+        if not (_AUTH001_RS_ROUTE.search(code)
+                or _AUTH001_RS_STATIC_ROUTE.search(code)
+                or _AUTH001_RS_RESOURCE.search(code)):
+            continue
+        chain, chain_start = _auth001_rs_chain(ctx, i)
+        stripped = _auth001_rs_blank_strings(chain)
+        lm = _AUTH001_RS_LET.match(chain)
+        chain_var = lm.group(1) if lm else None
+        spans = _auth001_rs_local_spans(stripped)
+        # a layer/wrap with auth outside every route / method-router
+        # call applies to the whole router, so it covers every route
+        # in this chain (``Router::new().layer(AuthLayer).route(..)``
+        # and a trailing ``.layer(AuthLayer)`` alike)
+        router_auth = False
+        for lmatch in _AUTH001_RS_LAYER_ARGS.finditer(stripped):
+            if (_AUTH001_RS_AUTH.search(lmatch.group(1))
+                    and not any(a <= lmatch.start() < b
+                                for a, b in spans)):
+                router_auth = True
+                break
+        matches = []  # (start, path, receiver-var-or-None)
+        for pat, static in ((_AUTH001_RS_ROUTE, False),
+                            (_AUTH001_RS_STATIC_ROUTE, True),
+                            (_AUTH001_RS_RESOURCE, True)):
+            for m in pat.finditer(chain):
+                recv = chain_var if static else None
+                if not static:
+                    before = chain[:m.start()]
+                    rm = re.search(r"(\w+)$", before)
+                    if rm:
+                        # ``Router::new().route(..)`` chains off the
+                        # constructor, so the let-bound var owns the
+                        # router; a plain receiver names it directly
+                        recv = (chain_var if rm.group(1) == "new"
+                                else rm.group(1))
+                    elif before.rstrip().endswith(")"):
+                        # chained off a constructor or a previous call
+                        # (``Router::new().route(..)`` / ``.route(..)
+                        # .route(..)``) — the chain's var owns it
+                        recv = chain_var
+                matches.append((m.start(), m.group(1), recv))
+        matches.sort()
+        for idx, (start, path, recv) in enumerate(matches):
+            prefix = ""
+            sm = None
+            for cand in _AUTH001_RS_SCOPE.finditer(chain):
+                if cand.start() < start:
+                    sm = cand
+            nm = None
+            for cand in _AUTH001_RS_NEST.finditer(chain):
+                if cand.start() < start:
+                    nm = cand
+            if sm:
+                prefix = sm.group(1)
+            elif nm:
+                prefix = nm.group(1)
+            elif recv in prefix_of:
+                prefix = prefix_of[recv]
+            full = prefix + path
+            if not full.startswith("/"):
+                full = "/" + full
+            if not _SENSITIVE_PATH.search(full):
+                continue
+            hit_line = chain_start + chain[:start].count("\n")
+            if (hit_line, path) in seen:
+                continue
+            seen.add((hit_line, path))
+            if router_auth or recv in authed:
+                continue
+            # auth inside this route's own call (a layer on its method
+            # router, or an auth-shaped handler) covers this route only
+            op = stripped.find("(", start)
+            close = (_auth001_rs_call_span(stripped, op)
+                     if op >= 0 else None)
+            seg_end = (matches[idx + 1][0] if idx + 1 < len(matches)
+                       else len(stripped))
+            inner = stripped[start:close if close is not None else seg_end]
+            if _AUTH001_RS_AUTH.search(inner):
+                continue
+            out.append(ctx.hit(
+                "AUTH001", "medium",
+                "Sensitive Rust route without auth middleware?", hit_line,
+                "A Rust route under /admin (or similar) shows no auth "
+                "middleware in its handler chain or on its router — it "
+                "may be exposed to anonymous users. (Heuristic: verify "
+                "manually.)",
+                "Add authentication middleware (e.g. an AuthLayer / "
+                "RequireAuthorizationLayer, or tower::ServiceBuilder) to "
+                "the route or its router."))
+    return out
+
+
 def rule_AUTH001(ctx):
     """Sensitive route without visible auth middleware (heuristic)."""
     out = []
@@ -8689,6 +9000,8 @@ def rule_AUTH001(ctx):
         return _auth001_cs(ctx)
     if ctx.lang == "rb":
         return _auth001_rb(ctx)
+    if ctx.lang == "rs":
+        return _auth001_rs(ctx)
     for i, line in enumerate(ctx.lines, 1):
         # Express-style: app.get('/admin/...', handler) or with middleware
         m = re.search(
@@ -16551,7 +16864,7 @@ RULES = [
     ("LIB001", ("py",), rule_LIB001),
     ("EVAL009", ("php",), rule_EVAL009),
     ("SSRF001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_SSRF001),
-    ("AUTH001", ("js", "py", "go", "php", "rb", "cs"), rule_AUTH001),
+    ("AUTH001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_AUTH001),
     ("CORS001", ("js", "py", "go", "php", "rs"), rule_CORS001),
     ("JWT001", ("js", "py", "php", "go", "rs", "cs"), rule_JWT001),
     ("TLS001", ("js", "py", "php", "rb", "rs"), rule_TLS001),

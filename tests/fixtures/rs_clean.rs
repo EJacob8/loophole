@@ -199,3 +199,22 @@ async fn ldap_lookup_safe(conn: &mut LdapConn) {
         &format!("(objectClass=user)"), vec!["cn"]).await.unwrap(); // LDAP001-safe: format! without interpolation
     let _ = (_rs, _res, _rs2, _res2, _rs3, _res3);
 }
+
+// AUTH001 clean (issue #775): the same /admin route stays silent
+// under an auth layer — chained after the route, before the route,
+// on the method router, on the router variable, via a trailing
+// router layer on a multi-line chain, and via actix wrap.
+fn auth001_routes_safe() {
+    let _ok1 = Router::new().route("/admin/users", get(list_users)).layer(AuthLayer);
+    let _ok2 = Router::new().layer(AuthLayer).route("/admin/users", get(list_users));
+    let _ok3 = Router::new().route("/admin/users", get(list_users).layer(AuthLayer));
+    let app = Router::new().route("/admin/users", get(list_users));
+    let _ok4 = app.layer(AuthLayer);
+    let _ok5 = Router::new()
+        .route("/admin/users", get(list_users))
+        .route("/admin/settings", get(settings))
+        .layer(AuthLayer);
+    let _ok6 = web::scope("/admin").wrap(AuthMiddleware).route("/users", web::get().to(list_users));
+    let _ok7 = Router::new().route("/home", get(list_users));
+    let _ = (_ok1, _ok2, _ok3, _ok4, _ok5, _ok6, _ok7);
+}
