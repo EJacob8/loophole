@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -432,6 +432,7 @@ PINNED_MATRIX = {
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CORS002", "rb"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
+    ("CRLF001", "cs"),
     ("CRLF002", "php"),
     ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
     ("CRY001", "py"), ("CRY001", "rb"), ("CRY001", "rs"), ("CRY002", "cs"),
@@ -15050,6 +15051,70 @@ class TestRedir001Cs(unittest.TestCase):
             '    LocalRedirect(next);\n'
             '    LocalRedirectPermanent(next);\n'
             '    return Redirect("/home");\n'
+            '}\n'
+        )
+        self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestCrlf001Cs(unittest.TestCase):
+    """Issue #777: CRLF001 C# Response.Headers.Add/Append and indexer writes."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "CRLF001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_header_writes_flag_medium_with_taint(self):
+        cases = [
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Add("X-User", u);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    Response.Headers.Add("X-User", Request.Query["name"]);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Append("X-User", u);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers["X-User"] = u;\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Add("X-User", $"Hello {u}");\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Add("X-User", "Hello " + u);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    HttpContext.Response.Headers.Add("X-User", u);\n'
+             '}\n'),
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 CRLF001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+            self.assertTrue(hits[0].taint)
+
+    def test_literal_and_commented_header_writes_stay_silent(self):
+        clean = (
+            'public void Safe(HttpResponse Response) {\n'
+            '    Response.Headers.Add("X-Static", "fixed-value");\n'
+            '    Response.Headers["X-Static"] = "fixed-value";\n'
+            '    Response.Headers.Append("X-Static", "fixed-value");\n'
+            '    // Response.Headers.Add("X-User", userInput);\n'
             '}\n'
         )
         self.assertEqual(self._scan_cs(clean), [])
