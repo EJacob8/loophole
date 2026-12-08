@@ -261,3 +261,10 @@ public XmlDocument ParseHardenedXml(string userXml)
     doc.LoadXml(userXml);
     return doc;
 }
+
+// --- Issue #785: CLEAR001 stays silent for HTTPS (not FTP) ---
+public void DownloadHttpsFile()
+{
+    var httpsRequest = WebRequest.Create("https://example.com/file.txt"); // CLEAR001-safe: HTTPS, not FTP
+    var httpsRequest2 = (HttpWebRequest)WebRequest.Create("https://example.com/file.txt"); // CLEAR001-safe: HTTPS, not FTP
+}

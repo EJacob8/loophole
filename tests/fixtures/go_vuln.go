@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"plugin"
 	"regexp"
 	texttemplate "text/template"
 
@@ -453,4 +454,18 @@ func massGoUnmarshal(r *http.Request) {
 	var user User
 	json.Unmarshal(body, &user) // MASS001
 	gormDB.Create(&user)
+}
+// --- Issue #722: PLG001 — native plugin loaded from a user-controlled path ---
+func loadPluginFromArgs() {
+	name := os.Args[1]
+	p, err := plugin.Open(name) // PLG001
+	if err != nil {
+		return
+	}
+	_ = p
+}
+
+func loadPluginConcat() {
+	p, _ := plugin.Open("/opt/plugins/" + os.Args[2]) // PLG001
+	_ = p
 }

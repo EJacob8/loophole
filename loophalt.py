@@ -182,6 +182,8 @@ VERSION = "1.4.0"
 # v58: cache entries carry a digest over their findings payload and are
 # validated on replay (issue #727), so an entry written before this
 # version has no digest and is a cache miss anyway.
+# v59: CLEAR001 now checks C# files (issue #785), so previously silent
+# FtpWebRequest / WebRequest.Create("ftp://...") uses are now reported.
 # v60: SSH001 now checks Rust files (issue #784), so previously silent
 # ssh2 Session::handshake calls with no host-key verification are now
 # reported.
@@ -15148,6 +15150,50 @@ def rule_DOS001(ctx):
     return out
 
 
+def rule_PLG001(ctx):
+    """Go plugin.Open on a user-controlled path (issue #722).
+
+    plugin.Open() loads a shared object and runs its init() functions
+    immediately, so a plugin path that comes from the request — or is
+    built from one — is arbitrary native code execution, the Go
+    counterpart of a dynamic dlopen. A literal path, or a name resolved
+    against a fixed plugin directory, is a normal deployment detail.
+    """
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        args = call_args(line, r"plugin\s*\.\s*Open")
+        if args is None:
+            continue
+        first = _first_arg(args)
+        if first is None:
+            continue
+        first = first.strip()
+        if not first:
+            continue
+        if is_string_literal(first) or is_single_string_literal(first):
+            continue
+        taint_var, taint_src = ctx.flow(first, i)
+        dynamic = (
+            "fmt.Sprintf(" in first
+            or re.search(r'"\s*\+|\+\s*"', first) is not None
+            or first in ctx.formatted_at(i)
+        )
+        if not (taint_var or taint_src or dynamic):
+            continue
+        out.append(ctx.hit(
+            "PLG001", "high",
+            "Native plugin loaded from a user-controlled path (Go)", i,
+            "plugin.Open() loads a shared object and runs its init() "
+            "functions immediately with the process's privileges — a "
+            "plugin path the user controls is arbitrary native code "
+            "execution (CWE-829).",
+            "Load only plugins from a fixed, allowlisted directory: "
+            "resolve the requested name against a hardcoded list and "
+            "reject anything else.",
+            taint=_taint_note(taint_var, taint_src, "plugin.Open")))
+    return out
+
+
 # JS trivia (whitespace and comments) and an empty block made only of it.
 _JS_TRIVIA = r"(?:\s|//[^\n]*|/\*[\s\S]*?\*/)*"
 _JS_EMPTY_BLOCK = r"\{" + _JS_TRIVIA + r"\}"
@@ -15443,6 +15489,13 @@ def rule_CLEAR001(ctx):
         "go": [r"\"net/textproto\".*telnet|\"github\.com/.*telnet"],
         "rb": [r"\brequire\s*\(?\s*['\"]net/(?:ftp|telnet)['\"]",
                r"\bNet::(?:FTP|Telnet)\s*\.\s*(?:new|open)\b"],
+        # C# (issue #785): FtpWebRequest is .NET's built-in FTP client
+        # and sends credentials and data in cleartext; WebRequest.Create
+        # with an ftp:// URL is the same sink without the cast. An
+        # https:// URL stays silent (the second pattern requires the
+        # ftp:// scheme right after the opening quote).
+        "cs": [r"\bFtpWebRequest\s*\.\s*Create\s*\(",
+               r"""\bWebRequest\s*\.\s*Create\s*\(\s*["']ftp://"""],
     }
     return regex_rule(
         ctx, "CLEAR001", "medium",
@@ -16081,9 +16134,10 @@ RULES = [
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
+    ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
     ("ASSERT001", ("py", "php"), rule_ASSERT001),
-    ("CLEAR001", ("js", "py", "go", "php", "rb"), rule_CLEAR001),
+    ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),
     ("DOCK003", ("docker",), rule_DOCK003),
@@ -16133,6 +16187,8 @@ RULE_CWE = {
     "TIMEOUT001": "CWE-400", "EXC001": "CWE-703",
     # Unbounded request-body read (CWE-400).
     "DOS001": "CWE-400",
+    # Native plugin loaded from a user-controlled path (CWE-829).
+    "PLG001": "CWE-829",
     # Go HTTP server with no timeouts (CWE-400).
     "TMO001": "CWE-400",
     # assert as validation (CWE-617); cleartext protocols (CWE-319);
