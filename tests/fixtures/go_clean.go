@@ -13,6 +13,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"plugin"
 	"regexp"
 	"strings"
 	"time"
@@ -345,4 +347,95 @@ func mongoSafeFilter(w http.ResponseWriter, r *http.Request) {
 	filter := bson.M{"username": username}
 	filter = bson.M{"username": "fixed"}
 	users.FindOne(context.Background(), filter)
+}
+
+// --- Issue #361: EXC001-safe Go counterparts — the error is handled ---
+func readHandled() error {
+	data, err := os.ReadFile("a.txt")
+	if err != nil {
+		log.Printf("read failed: %v", err)
+		return err
+	}
+	_ = data
+	return nil
+}
+
+func readHandledBareReturn() {
+	if _, err := os.ReadFile("a.txt"); err != nil {
+		log.Printf("read failed: %v", err)
+		return
+	}
+}
+
+func readSwallowPatternInert() {
+	// The pattern named only in a string, a raw string or a comment
+	// is not code, so it stays silent.
+	_ = "if err != nil {}"
+	_ = `if err != nil {}`
+	// if err != nil {}
+	var user string
+	if user != nil { // not an error variable, so no EXC001
+	}
+	_, err := os.ReadFile("a.txt")
+	if err != nil {
+		_ = err // explicitly acknowledged, not an empty body
+	}
+}
+
+func hashPasswordSafe(pw []byte) ([]byte, error) {
+	return bcrypt.GenerateFromPassword(pw, 12) // CRY007-safe
+}
+// --- Issue #222: sanitized values stay clean ---
+func safeDerived(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("f")
+	p := sanitize(q)
+	os.ReadFile(p) // clean: sanitize() may validate
+}
+
+// --- Issue #714: MASS001 Go port — binding into a dedicated DTO stays silent ---
+var gormDBClean *gorm.DB
+
+func massGoDTOCreate(c *gin.Context) {
+	var req CreateUserRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return
+	}
+	user := User{Name: req.Name, Email: req.Email}
+	gormDBClean.Create(&user)
+}
+
+func massGoDTOBind(c *gin.Context) {
+	var form UserForm
+	c.Bind(&form)
+	_ = form
+}
+
+func massGoDTODecode(r *http.Request) {
+	var input CreateUserInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		return
+	}
+	_ = input
+}
+
+func massGoDTODecoderVar(r *http.Request) {
+	dec := json.NewDecoder(r.Body)
+	var payload CreateUserPayload
+	dec.Decode(&payload)
+	_ = payload
+}
+
+func massGoDTOUnmarshal(r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var dto UserDTO
+	json.Unmarshal(body, &dto)
+	_ = dto
+}
+// --- Issue #722: a literal plugin path is a fixed deployment detail ---
+func loadFixedPlugin() {
+	p, err := plugin.Open("/usr/lib/app/plugins/auth.so")
+	if err != nil {
+		return
+	}
+	_ = p
 }

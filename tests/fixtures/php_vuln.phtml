@@ -143,6 +143,18 @@ $x = $$varname; // DISP001 (variable variable, read)
 call_user_func('del_' . $_GET['suffix'], $x); // DISP001 (concatenated)
 call_user_func([$svc, $method], $x); // DISP001 (array callable, tainted method)
 
+// --- Issue #164: AUTH001 ported to PHP (Laravel/Symfony sensitive routes) ---
+Route::get("/admin/users", [AdminController::class, "users"]); // AUTH001 (no middleware)
+Route::post("/admin/settings", [AdminController::class, "updateSettings"]); // AUTH001
+Route::prefix("admin")->group(function () {
+    Route::get("/reports", [AdminController::class, "reports"]); // AUTH001 (prefix group)
+});
+
+#[Route("/admin/panel")]
+class AdminPanelController {
+    #[Route("/users")]
+    public function users() {} // AUTH001 (class prefix, no IsGranted)
+}
 // --- Issue #363: ASSERT001 ported to PHP ---
 assert($user->isAdmin()); // ASSERT001 (auth check stripped in production)
 assert($_GET['token'] === $expected); // ASSERT001 (token check, also CMP001)
@@ -154,3 +166,30 @@ $out = `ls $dir`; // CMD004 (backtick, tainted var)
 $out2 = `ls $_GET['dir']`; // CMD004 (backtick, direct superglobal)
 $out3 = `ls ${dir}`; // CMD004 (backtick, braced interpolation)
 echo `ls $dir`; // CMD004 (backtick via echo)
+
+// --- Issue #371: create_function() with user-controlled code (EVAL009) ---
+$fn = create_function('$a', $_GET['code']); // EVAL009 (direct superglobal)
+$fn2 = create_function('$a', 'return ' . $_GET['expr'] . ';'); // EVAL009 (concatenated)
+$body = $_POST['body']; // tainted
+$fn3 = create_function('$a', $body); // EVAL009 (tainted var)
+
+// --- Issue #497: CLEAR001 cleartext FTP (was Ruby-only) ---
+$ftp = ftp_connect('ftp.example.com'); // CLEAR001
+
+// --- Issue #498: EXC001 swallowed exceptions (PHP) ---
+// EXC001: empty catch swallows the exception
+try {
+    risky();
+} catch (Exception $e) {
+}
+
+// EXC001: comment-only catch swallows the exception
+try {
+    risky();
+} catch (Exception $e) {
+    // ignored on purpose
+}
+<?php // SEC006: a provider token in a known leaked format
+$leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+<?php // CRY007: bcrypt with a trivial cost factor
+$weakHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4]);

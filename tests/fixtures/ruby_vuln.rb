@@ -144,6 +144,15 @@ resp = HTTParty.get(url, verify: false) # TLS003
 Faraday.get(url) { |req| req.options.ssl = { verify: false } } # TLS003
 Faraday.new(url: url, ssl: { verify_mode: OpenSSL::SSL::VERIFY_NONE }) # TLS003
 body = URI.open(url, ssl_verify_mode: OpenSSL::SSL::VERIFY_NONE).read # TLS003
+
+# HTTP client calls with no timeout hang forever on a stalled server (TIMEOUT001).
+resp = HTTParty.get(params[:url]) # TIMEOUT001
+resp = HTTParty.post("https://example.com/submit", body: {a: 1}) # TIMEOUT001
+resp = HTTParty.put(url, body: data) # TIMEOUT001
+resp = HTTParty.delete(url) # TIMEOUT001
+resp = HTTParty.get(url, # TIMEOUT001 (multiline, no timeout)
+  headers: { "Accept" => "application/json" })
+resp = HTTParty.get("https://example.com/status", timeout: 10) # safe: explicit timeout
 jwt_claims = JWT.decode(token, nil, false) # JWT002 (signature verification disabled)
 jwt_none = JWT.decode(token, nil, true, algorithm: 'none') # JWT002 ('none' algorithm)
 JWT.decode(token.to_s.strip, key, false)
@@ -217,6 +226,14 @@ input.match?(/(\d+)+/) # REDOS001 (match? call)
 simple_re = /(a|b)+$/ # safe: group repeats but holds no quantifier
 bounded_re = /\A\d{1,3}\z/ # safe: bounded pattern, no repeated group
 
+# A regex built from user input hands the attacker the pattern (ReDoS).
+re_user = Regexp.new(params[:q]) # REDOS002 (direct source)
+pat = params[:pattern] # tainted
+re_tainted = Regexp.new(pat) # REDOS002 (tainted var)
+re_compiled = Regexp.compile(params[:q]) # REDOS002 (compile)
+re_concat = Regexp.new("prefix" + params[:q]) # REDOS002 (concatenation)
+re_interp = Regexp.new("prefix#{params[:q]}") # REDOS002 (interpolation)
+
 # Live credentials written to logs (LOG001).
 Rails.logger.info("login #{params[:password]}") # LOG001 (interpolated source)
 Rails.logger.debug("token=#{token}") # LOG001 (interpolated variable)
@@ -225,6 +242,10 @@ Rails.logger.warn(params[:password]) # LOG001 (direct source)
 logger.error("auth #@token") # LOG001 (shorthand interpolation)
 STDOUT.puts("secret=#{secret}") # LOG001 (STDOUT)
 puts "api_key=#{api_key}" # LOG001 (puts)
+# Tainted input interpolated into a log message (LOG002).
+username = params[:username] # tainted
+Rails.logger.info("Login attempt for user: #{username}") # LOG002
+puts "Login attempt for user: #{username}" # LOG002
 # Zip Slip: rubyzip extracts member names verbatim (ZIP001).
 require 'zip'
 Zip::File.open('uploads/archive.zip') do |zip|
@@ -259,4 +280,144 @@ Zip::File.open('uploads/archive.zip') do |zip|
     entry.extract( # ZIP001 (multiline call)
       File.join('/tmp/out', entry.name))
   end
+end
+
+require 'nokogiri'
+
+doc = Nokogiri::XML(File.read('users.xml'))
+q = params[:q] # tainted
+results = doc.xpath("//user[name='#{q}']") # XPATH001 (interpolated tainted var)
+results = doc.xpath("//user[name='#{params[:q]}']") # XPATH001 (direct source interpolation)
+results = doc.xpath(q) # XPATH001 (tainted var)
+results = doc.xpath("//user[name='" + q + "']") # XPATH001 (concatenated)
+results = doc.search("//user[name='#{q}']") # XPATH001 (search)
+results = doc.at_xpath("//user[name='#{q}']") # XPATH001 (at_xpath)
+results = doc.at("//user[name='#{q}']") # XPATH001 (at)
+results = doc.xpath( # XPATH001 (multi-line call)
+  "//user[name='#{q}']")
+
+# Rails output escaping bypassed with raw() / html_safe (XSS007).
+bio = params[:bio] # tainted
+raw(params[:name]) # XSS007 (direct source)
+raw(bio) # XSS007 (tainted var)
+raw("Hello " + params[:name]) # XSS007 (concatenation)
+raw("Hello #{params[:name]}") # XSS007 (interpolation)
+params[:name].html_safe # XSS007 (direct source)
+bio.html_safe # XSS007 (tainted var)
+"Hello #{params[:name]}".html_safe # XSS007 (interpolation)
+# --- Issue #372: positive fixtures for rules that never fired on any fixture ---
+# Rails output escaping bypassed (XSS007).
+render html: user.bio.html_safe # XSS007
+raw_bio = raw(user.bio) # XSS007
+
+# --- Issue #296: UPL001 ported to Ruby ---
+# Upload saved with no type check (UPL001).
+def create
+  uploaded = params[:file]
+  File.binwrite("public/uploads/upload.bin", uploaded.read) # UPL001
+end
+
+# ActiveStorage attach with no type check (same rule; the scanner
+# reports the first unvalidated upload in the file, covered above).
+def update
+  user.avatar.attach(params[:avatar])
+end
+
+# --- Issue #580: WEBrick bound to all interfaces (BIND001) ---
+WEBrick::HTTPServer.new(:Host => '0.0.0.0') # BIND001
+
+# SEC006: a provider token in a known leaked format
+leaked_provider_token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+# SSTI001: user input rendered AS the template (ERB / render inline:).
+tpl_src = params[:template] # tainted
+tpl = ERB.new(tpl_src) # SSTI001 (tainted var)
+output = tpl.result(binding)
+ERB.new(params[:layout]).result # SSTI001 (direct source)
+ERB.new("Hello " + params[:name]).result(binding) # SSTI001 (concat)
+render inline: params[:body] # SSTI001 (direct source)
+user_tpl = params[:tpl] # tainted
+render(inline: user_tpl) # SSTI001 (tainted var, paren form)
+
+# --- Issue #283: CORS002 ported to Ruby ---
+# Reflected Origin: the request Origin is echoed back as the allowed origin (CORS002).
+headers['Access-Control-Allow-Origin'] = request.headers['Origin'] # CORS002 (reflected Origin)
+response.headers['Access-Control-Allow-Origin'] = request.headers["Origin"] # CORS002 (reflected Origin)
+
+# rack-cors: credentials combined with a wildcard origin (CORS002).
+Rails.application.config.middleware.insert_before 0, Rack::Cors do
+  allow do
+    origins '*'
+    resource '*', headers: :any, methods: [:get, :post], credentials: true # CORS002 (credentials + wildcard)
+  end
+end
+
+# --- Issue #309: Rails CSRF protection disabled (CSRF002) ---
+# Skipping authenticity-token verification removes Rails' default
+# forgery protection for the whole controller.
+class SessionsController < ApplicationController
+  skip_before_action :verify_authenticity_token # CSRF002
+
+  def create
+    render :new
+  end
+end
+
+# skip_forgery_protection is the same opt-out by another name.
+class PasswordsController < ApplicationController
+  skip_forgery_protection # CSRF002
+
+  def update
+    render :edit
+  end
+end
+
+# :null_session is only a hole in a controller that renders HTML
+# forms — this one renders the form view.
+class UsersController < ApplicationController
+  protect_from_forgery with: :null_session # CSRF002
+
+  def new
+    render :new
+  end
+end
+
+# Hardcoded cipher IVs (CRY004): a fixed string assigned to .iv is
+# reused for every message.
+cipher = OpenSSL::Cipher.new('aes-256-cbc')
+cipher.iv = "0123456789abcdef" # CRY004
+cipher.iv = '0123456789abcdef' # CRY004
+cipher.iv = %q{0123456789abcdef} # CRY004
+gcm_cipher = OpenSSL::Cipher.new('aes-256-gcm')
+gcm_cipher.iv = "0123456789abcdef" # CRY004 (GCM nonce reuse)
+# DBG001: Rails debug mode left on, plus debugger calls in shipped code.
+config.consider_all_requests_local = true # DBG001
+binding.pry # DBG001
+byebug # DBG001
+debugger # DBG001
+
+# --- Issue #355: AUTH001 ported to Ruby ---
+# A Rails admin controller with no authentication exposes its actions.
+class Admin::UsersController < ApplicationController
+  def index # AUTH001
+    @users = User.all
+    render json: @users
+  end
+
+  def show # AUTH001
+    @user = User.find(params[:id])
+    render json: @user
+  end
+end
+
+# --- Issue #721: Ruby Kernel#open / bare open() with leading '|' pipe (CMD008) ---
+open("|ls -la") # CMD008 (bare open with pipe)
+open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
+Kernel.open("|whoami") # CMD008 (Kernel.open with pipe)
+Kernel.open("|grep " + params[:q]) # CMD008 (concatenated pipe)
+# Secrets compared with == leak timing info (CMP001).
+if token == params[:token] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
+if api_key == request.headers['X-Api-Key'] # CMP001 (secret compared with ==)
+  render json: { ok: true }
 end

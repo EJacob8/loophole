@@ -1,6 +1,7 @@
 <?php
 // Fixture: vulnerable PHP (intentionally insecure — scanner must flag)
 $api_key = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1"; // SEC001
+$session_token = "xK9mQ2vZ8wLp4RtY7uI3oP6sA1dF5gH0jK9mN3bV6cX8z"; // SEC005 (issue #729)
 
 $id = $_GET['id']; // tainted
 $result = mysqli_query($conn, "SELECT * FROM users WHERE id = " . $id); // SQLI004
@@ -69,6 +70,9 @@ curl_setopt($ch, CURLOPT_SSLVERSION, 'TLSv1.0'); // TLS002
 
 $password = $_POST['password'];
 error_log("login attempt: " . $password); // LOG001
+
+$username = $_GET['username'];
+error_log("Login attempt for user: " . $username); // LOG002
 
 $res = ldap_search($ldap, 'dc=example,dc=com', '(uid=' . $_GET['u'] . ')'); // LDAP001
 
@@ -150,6 +154,18 @@ $x = $$varname; // DISP001 (variable variable, read)
 call_user_func('del_' . $_GET['suffix'], $x); // DISP001 (concatenated)
 call_user_func([$svc, $method], $x); // DISP001 (array callable, tainted method)
 
+// --- Issue #164: AUTH001 ported to PHP (Laravel/Symfony sensitive routes) ---
+Route::get("/admin/users", [AdminController::class, "users"]); // AUTH001 (no middleware)
+Route::post("/admin/settings", [AdminController::class, "updateSettings"]); // AUTH001
+Route::prefix("admin")->group(function () {
+    Route::get("/reports", [AdminController::class, "reports"]); // AUTH001 (prefix group)
+});
+
+#[Route("/admin/panel")]
+class AdminPanelController {
+    #[Route("/users")]
+    public function users() {} // AUTH001 (class prefix, no IsGranted)
+}
 // --- Issue #363: ASSERT001 ported to PHP ---
 assert($user->isAdmin()); // ASSERT001 (auth check stripped in production)
 assert($_GET['token'] === $expected); // ASSERT001 (token check, also CMP001)
@@ -161,3 +177,49 @@ $out = `ls $dir`; // CMD004 (backtick, tainted var)
 $out2 = `ls $_GET['dir']`; // CMD004 (backtick, direct superglobal)
 $out3 = `ls ${dir}`; // CMD004 (backtick, braced interpolation)
 echo `ls $dir`; // CMD004 (backtick via echo)
+
+// --- Issue #371: create_function() with user-controlled code (EVAL009) ---
+$fn = create_function('$a', $_GET['code']); // EVAL009 (direct superglobal)
+$fn2 = create_function('$a', 'return ' . $_GET['expr'] . ';'); // EVAL009 (concatenated)
+$body = $_POST['body']; // tainted
+$fn3 = create_function('$a', $body); // EVAL009 (tainted var)
+
+// --- Issue #497: CLEAR001 cleartext FTP (was Ruby-only) ---
+$ftp = ftp_connect('ftp.example.com'); // CLEAR001
+
+// --- Issue #498: EXC001 swallowed exceptions (PHP) ---
+// EXC001: empty catch swallows the exception
+try {
+    risky();
+} catch (Exception $e) {
+}
+
+// EXC001: comment-only catch swallows the exception
+try {
+    risky();
+} catch (Exception $e) {
+    // ignored on purpose
+}
+
+<?php // SEC006: a provider token in a known leaked format
+$leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+<?php // CRY007: bcrypt with a trivial cost factor
+$weakHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 4]);
+
+// --- Issue #165: POST handler with no token check ---
+session_start();
+if ($_SERVER["REQUEST_METHOD"] === "POST") {
+    $email = $_POST["email"];
+    update_profile($email);
+    echo "saved";
+}
+<?php // --- Issue #222: taint flows through derived expressions ---
+$userInput = $_GET['f'];
+$builtPath = "/data/" . $userInput;
+file_get_contents($builtPath); // PATH001 (concatenated)
+$interpPath = "/data/$userInput";
+file_get_contents($interpPath); // PATH001 (interpolated)
+$accPath = "/data/";
+$accPath .= $userInput;
+file_get_contents($accPath); // PATH001 (concat-assign)

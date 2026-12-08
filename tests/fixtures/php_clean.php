@@ -8,6 +8,13 @@ header("Strict-Transport-Security: max-age=31536000; includeSubDomains");
 
 $api_key = getenv('API_KEY');
 
+// CSRF guard (#165): POST handlers in this file validate the session token.
+if ($_SERVER['REQUEST_METHOD'] === 'POST'
+        && !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'] ?? '')) {
+    http_response_code(403);
+    exit;
+}
+
 $stmt = $conn->prepare("SELECT * FROM users WHERE id = ?");
 $stmt->bind_param("i", $_GET['id']);
 $stmt->execute();
@@ -99,6 +106,19 @@ $safe = 'name';
 $$safe = 'x'; // DISP001-safe: literal-assigned variable name
 call_user_func([$svc, 'save'], $name); // DISP001-safe: array callable, literal method
 
+// --- Issue #164: AUTH001-safe (auth middleware / IsGranted present) ---
+Route::get("/admin/reports", [AdminController::class, "reports"])->middleware("auth"); // AUTH001-safe
+Route::middleware("auth")->group(function () {
+    Route::get("/admin/audit", [AdminController::class, "audit"]); // AUTH001-safe (group middleware)
+});
+Route::get("/home", [HomeController::class, "index"]); // AUTH001-safe (not sensitive)
+
+#[Route("/admin/panel")]
+#[IsGranted("ROLE_ADMIN")]
+class SafeAdminController {
+    #[Route("/users")]
+    public function users() {} // AUTH001-safe (class IsGranted)
+}
 // --- Issue #363: ASSERT001-safe (real validation / internal invariants) ---
 if (!$user->isAdmin()) {
     throw new ForbiddenException();
@@ -114,3 +134,27 @@ $out2 = `ls $safe`; // CMD004-safe: escapeshellarg-built argument
 $out3 = `ls \$dir`; // CMD004-safe: escaped dollar, no interpolation
 $note = "run `ls $dir` now"; // CMD004-safe: backtick inside a string
 // run `ls $dir` // CMD004-safe: backtick inside a comment
+
+// --- Issue #371: create_function() with a literal body stays clean (EVAL009-safe) ---
+$fn = create_function('$a', 'return $a * 2;'); // EVAL009-safe (literal body)
+
+// --- Issue #498: EXC001-safe handled catch (must stay silent) ---
+try {
+    risky();
+} catch (Exception $e) {
+    throw $e;
+}
+
+// CRY007 clean: a recommended cost, no explicit cost, and a multi-line call
+$strongHash = password_hash($pw, PASSWORD_BCRYPT, ['cost' => 12]);
+$defaultHash = password_hash($pw, PASSWORD_BCRYPT);
+$multiLineHash = password_hash(
+    $pw,
+    PASSWORD_BCRYPT,
+    ['cost' => 12]
+);
+
+<?php // --- Issue #222: sanitized values stay clean ---
+$u = $_GET['f'];
+$p = sanitize($u);
+file_get_contents($p); // clean: sanitize() may validate

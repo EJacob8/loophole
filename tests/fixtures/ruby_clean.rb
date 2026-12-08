@@ -71,7 +71,7 @@ klass_name.constantize # safe: class name validated against an allowlist
 'User'.constantize # safe: literal class name
 URI.open("https://example.com/feed.xml").read # safe: fixed URL
 feed = Net::HTTP.get(URI("https://example.com/api")) # safe: fixed URL
-HTTParty.get("https://example.com/status") # safe: fixed URL
+HTTParty.get("https://example.com/status", timeout: 10) # safe: fixed URL, explicit timeout
 RestClient.get("https://example.com/status") # safe: fixed URL
 Faraday.get("https://example.com/health") # safe: fixed URL
 open("https://example.com/feed.xml") # safe: fixed URL (open-uri)
@@ -122,10 +122,10 @@ OpenSSL::SSL::SSLContext.new.tap { |c| c.verify_mode = OpenSSL::SSL::VERIFY_PEER
 example = 'http.verify_mode = OpenSSL::SSL::VERIFY_NONE'
 
 # HTTP clients that keep verification on stay clean (TLS003).
-resp = HTTParty.get("https://api.example.com/v1/ping")
+resp = HTTParty.get("https://api.example.com/v1/ping", timeout: 10)
 http = Net::HTTP.new(uri.host, uri.port)
 http.use_ssl = true
-resp = HTTParty.get(url, verify: true)
+resp = HTTParty.get(url, verify: true, timeout: 10)
 body = URI.open(url, ssl_verify_mode: OpenSSL::SSL::VERIFY_PEER).read
 
 # Pinning TLS 1.2+ stays clean (TLS002).
@@ -166,6 +166,12 @@ PHONE_RE = /\A\d{3}-\d{4}\z/
 WORD_RE = %r{\A\w+\z}
 input.match?(/\A[a-z]+\z/) # safe: no repeated group at all
 
+# Regexes built from fixed patterns stay clean (REDOS002).
+Regexp.new("^abc$") # safe: literal pattern
+Regexp.compile("^\\d+$") # safe: literal pattern
+Regexp.new(Regexp.escape(params[:q])) # safe: escaped input
+# Regexp.new(params[:q]) in a comment must stay silent
+
 # Logging ordinary values stays clean (LOG001).
 Rails.logger.info("user #{user.id} signed in") # safe: user id only
 masked = "****" + token[-4..]
@@ -194,3 +200,120 @@ end
 # A commented-out extract and a quoted example stay clean (ZIP001).
 # entry.extract(File.join(dest, entry.name))
 example = "entry.extract(File.join(dest, entry.name))"
+
+require 'nokogiri'
+
+doc = Nokogiri::XML(File.read('users.xml'))
+results = doc.xpath("//user[@role='admin']") # XPATH001-safe (literal)
+results = doc.search("//user[@role='admin']") # XPATH001-safe (literal)
+results = doc.at_xpath("//user[@role='admin']") # XPATH001-safe (literal)
+results = doc.at("//user[@role='admin']") # XPATH001-safe (literal)
+results = doc.xpath('//user[name=\'#{q}\']') # XPATH001-safe: single quotes do not interpolate
+
+# Static literals and escape()-wrapped values marked safe stay clean (XSS007).
+raw("<b>hi</b>")
+"<b>hi</b>".html_safe
+raw("Hello " + "world")
+raw(escape(params[:name]))
+escape(params[:name]).html_safe
+raw(%q{<b>hi</b>})
+# raw(params[:x]) in a comment must stay silent
+xss_example = "raw(params[:x])"
+
+# --- Issue #296: validated uploads stay clean (UPL001-safe) ---
+# Extension allowlist + content-type check before saving.
+def create
+  uploaded = params[:file]
+  ext = File.extname(uploaded.original_filename).downcase
+  unless %w[.jpg .png].include?(ext) && uploaded.content_type.start_with?("image/")
+    render plain: "bad type", status: :bad_request and return
+  end
+  File.binwrite("public/uploads/#{SecureRandom.hex}", uploaded.read) # UPL001-safe
+end
+
+# Content-type sniffing with Marcel before saving.
+def upload_avatar
+  uploaded = params[:avatar]
+  type = Marcel::MimeType.for(uploaded)
+  return head :bad_request unless %w[image/jpeg image/png].include?(type)
+  File.binwrite("public/uploads/#{SecureRandom.hex}", uploaded.read) # UPL001-safe
+end
+
+# Localhost-only WEBrick binds stay silent (BIND001).
+WEBrick::HTTPServer.new(:Port => 8080, :Host => '127.0.0.1')
+# SSTI001: fixed templates stay clean — only the data varies.
+ERB.new("Hello #{params[:name]}").result # safe: literal template, data only
+ERB.new("<p>Welcome</p>").result(binding) # safe: literal template
+render inline: "<b>Hello</b>" # safe: literal template
+render :show # safe: fixed template name
+render "users/index" # safe: fixed template name
+example = 'render inline: params[:body]' # safe: quoted example
+
+# --- Issue #283: explicit origin allowlist with credentials stays clean (CORS002-safe) ---
+# An explicit origin (not a reflected Origin) stays silent.
+headers['Access-Control-Allow-Origin'] = 'https://app.example.com' # CORS002-safe (explicit origin)
+
+# rack-cors with an explicit origin list and credentials stays clean.
+Rails.application.config.middleware.insert_before 0, Rack::Cors do
+  allow do
+    origins 'https://app.example.com', 'https://admin.example.com'
+    resource '*', headers: :any, methods: [:get, :post], credentials: true # CORS002-safe
+  end
+end
+
+# --- Issue #309: default forgery protection stays clean (CSRF002-safe) ---
+# The default :exception strategy keeps Rails' protection on.
+class SessionsController < ApplicationController
+  protect_from_forgery with: :exception # CSRF002-safe
+end
+
+# An API-only controller legitimately uses :null_session — it renders
+# JSON, never HTML forms.
+class Api::V1::UsersController < ApplicationController
+  protect_from_forgery with: :null_session # CSRF002-safe
+
+  def index
+    render json: User.all
+  end
+end
+
+# A fresh random IV per encryption stays clean (CRY004).
+cipher = OpenSSL::Cipher.new('aes-256-cbc')
+cipher.iv = SecureRandom.random_bytes(16)
+cipher.iv = OpenSSL::Random.random_bytes(16)
+cipher.iv = iv_from_key_derivation
+cipher.iv = "#{iv_prefix}0123456789"
+cipher.iv = "short"
+# DBG001-safe: debug pages off / env-gated, no live debugger calls.
+config.consider_all_requests_local = false
+config.consider_all_requests_local = Rails.env.development?
+# binding.pry was removed before shipping
+example = 'binding.pry' # safe: quoted example
+debugger = build_debugger # safe: local variable, not the debugger call
+
+# --- Issue #355: an admin controller WITH authentication stays clean (AUTH001-safe) ---
+class Admin::UsersController < ApplicationController
+  before_action :authenticate_user!
+  before_action :require_admin!
+
+  def index
+    @users = User.all
+    render json: @users
+  end
+end
+
+# --- Issue #721: File.open, URI.open, and plain filenames stay silent (CMD008-safe) ---
+File.open("|not_a_shell_pipe", "r")
+URI.open("|not_a_shell_pipe")
+open("reports/summary.txt", "r")
+Kernel.open("reports/summary.txt", "r")
+# Constant-time comparison stays clean (CMP001), as does == on non-secrets.
+if ActiveSupport::SecurityUtils.secure_compare(token, params[:token])
+  render json: { ok: true }
+end
+if Rack::Utils.secure_compare(api_key, request.headers['X-Api-Key'])
+  render json: { ok: true }
+end
+if count == limit # safe: non-secret comparison
+  puts "done"
+end

@@ -14,6 +14,7 @@ import (
 	"crypto/sha512"
 	"crypto/tls"
 	"database/sql"
+	"encoding/json"
 	_ "expvar"
 	"fmt"
 	"html/template"
@@ -26,16 +27,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"plugin"
 	"regexp"
 	texttemplate "text/template"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/reiver/go-telnet" // CLEAR001: cleartext Telnet client (issue #497)
 )
 
 var db *sql.DB
 
 const apiKey = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1" // SEC001
 const password = "s3cr3t-p@ssw0rd-2024" // SEC002
+const sessionToken = "xK9mQ2vZ8wLp4RtY7uI3oP6sA1dF5gH0jK9mN3bV6cX8z" // SEC005 (issue #729)
 
 func getUser(name string) {
 	q := fmt.Sprintf("SELECT * FROM users WHERE name = '%s'", name) // SQLI003
@@ -131,6 +135,11 @@ func searchUsers(w http.ResponseWriter, r *http.Request) {
 
 func logToken(token string) {
 	log.Printf("user token: %s", token) // LOG001
+}
+
+func logUserInput(r *http.Request) {
+	username := r.FormValue("username") // tainted
+	log.Printf("Login attempt for user: " + username) // LOG002
 }
 
 func renderBio(w http.ResponseWriter, r *http.Request) {
@@ -343,4 +352,120 @@ func nosqlGoLogin(w http.ResponseWriter, r *http.Request) {
 func nosqlGoSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.FormValue("q") // tainted
 	users.Find(context.Background(), bson.M{"name": q}) // NOSQL001: inline tainted filter
+}
+
+// --- Issue #361: EXC001 Go port — empty if err != nil swallows errors ---
+func readSwallowed() {
+	data, err := os.ReadFile("a.txt") // EXC001: empty error check
+	if err != nil {
+	}
+	_ = data
+}
+
+func readSwallowedOneLine() {
+	_, err := os.ReadFile("a.txt")
+	if err != nil {} // EXC001: empty error check on one line
+}
+
+func readSwallowedCommentOnly() {
+	_, err := os.ReadFile("a.txt")
+	if err != nil { // EXC001: comment-only body still swallows the error
+		// ignored on purpose
+	}
+}
+
+func readSwallowedNamedErr() {
+	data, err2 := os.ReadFile("a.txt")
+	if err2 != nil { // EXC001: named error variable
+	}
+	_ = data
+}
+
+func readSwallowedInitForm() {
+	if err := os.Chdir("/tmp"); err != nil { // EXC001: init-statement form
+	}
+}
+
+func readSwallowedReadErr() {
+	data, readErr := os.ReadFile("a.txt")
+	if readErr != nil { // EXC001: readErr variant
+		/* nothing here */
+	}
+	_ = data
+}
+
+// SEC006: a provider token in a known leaked format
+var leakedProviderToken = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+func hashPasswordWeak(pw []byte) ([]byte, error) {
+	return bcrypt.GenerateFromPassword(pw, 4) // CRY007
+}
+// --- Issue #222: taint flows through derived expressions ---
+func derivedPath(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("f") // tainted
+	p := "/data/" + q
+	os.ReadFile(p) // PATH001 (concatenated)
+	url := "https://api.example.com/" + q
+	http.Get(url) // SSRF001 (concatenated)
+	s := fmt.Sprintf("/data/%s", q)
+	os.ReadFile(s) // PATH001 (Sprintf)
+}
+
+// --- Issue #714: MASS001 Go port — request body bound into a DB model ---
+var gormDB *gorm.DB
+
+func massGoCreateUser(c *gin.Context) {
+	var user User
+	if err := c.ShouldBindJSON(&user); err != nil { // MASS001: body into model
+		return
+	}
+	gormDB.Create(&user) // GORM save: the bound model is persisted
+}
+
+func massGoBindAccount(c *gin.Context) {
+	var account Account
+	c.Bind(&account) // MASS001
+	gormDB.Save(&account)
+}
+
+func massGoShouldBind(c *gin.Context) {
+	var profile Profile
+	c.ShouldBind(&profile) // MASS001
+	gormDB.Save(&profile)
+}
+
+func massGoDecode(r *http.Request) {
+	var user User
+	if err := json.NewDecoder(r.Body).Decode(&user); err != nil { // MASS001
+		return
+	}
+	gormDB.Create(&user)
+}
+
+func massGoDecoderVar(r *http.Request) {
+	dec := json.NewDecoder(r.Body)
+	var user User
+	dec.Decode(&user) // MASS001
+	gormDB.Save(&user)
+}
+
+func massGoUnmarshal(r *http.Request) {
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	var user User
+	json.Unmarshal(body, &user) // MASS001
+	gormDB.Create(&user)
+}
+// --- Issue #722: PLG001 — native plugin loaded from a user-controlled path ---
+func loadPluginFromArgs() {
+	name := os.Args[1]
+	p, err := plugin.Open(name) // PLG001
+	if err != nil {
+		return
+	}
+	_ = p
+}
+
+func loadPluginConcat() {
+	p, _ := plugin.Open("/opt/plugins/" + os.Args[2]) // PLG001
+	_ = p
 }
