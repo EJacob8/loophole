@@ -182,7 +182,9 @@ VERSION = "1.4.0"
 # v58: cache entries carry a digest over their findings payload and are
 # validated on replay (issue #727), so an entry written before this
 # version has no digest and is a cache miss anyway.
-CACHE_VERSION = 58
+# v59: CLEAR001 now checks C# files (issue #785), so previously silent
+# FtpWebRequest / WebRequest.Create("ftp://...") uses are now reported.
+CACHE_VERSION = 59
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15439,6 +15441,13 @@ def rule_CLEAR001(ctx):
         "go": [r"\"net/textproto\".*telnet|\"github\.com/.*telnet"],
         "rb": [r"\brequire\s*\(?\s*['\"]net/(?:ftp|telnet)['\"]",
                r"\bNet::(?:FTP|Telnet)\s*\.\s*(?:new|open)\b"],
+        # C# (issue #785): FtpWebRequest is .NET's built-in FTP client
+        # and sends credentials and data in cleartext; WebRequest.Create
+        # with an ftp:// URL is the same sink without the cast. An
+        # https:// URL stays silent (the second pattern requires the
+        # ftp:// scheme right after the opening quote).
+        "cs": [r"\bFtpWebRequest\s*\.\s*Create\s*\(",
+               r"""\bWebRequest\s*\.\s*Create\s*\(\s*["']ftp://"""],
     }
     return regex_rule(
         ctx, "CLEAR001", "medium",
@@ -16080,7 +16089,7 @@ RULES = [
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
     ("ASSERT001", ("py", "php"), rule_ASSERT001),
-    ("CLEAR001", ("js", "py", "go", "php", "rb"), rule_CLEAR001),
+    ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),
     ("DOCK003", ("docker",), rule_DOCK003),

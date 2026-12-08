@@ -279,3 +279,12 @@ public XmlDocument ParseUnsafeXml(string userXml)
     doc.LoadXml(userXml); // XXE001
     return doc;
 }
+
+// --- Issue #785: CLEAR001 cleartext FTP via FtpWebRequest ---
+public void DownloadFtpFile()
+{
+    var ftpRequest = (FtpWebRequest)WebRequest.Create("ftp://example.com/file.txt"); // CLEAR001
+    ftpRequest.Method = WebRequestMethods.Ftp.DownloadFile;
+    var ftpRequest2 = FtpWebRequest.Create(new Uri("ftp://example.com/file.txt")); // CLEAR001
+    var ftpRequest3 = WebRequest.Create("ftp://example.com/file.txt"); // CLEAR001
+}
