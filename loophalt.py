@@ -187,7 +187,10 @@ VERSION = "1.4.0"
 # v60: SSH001 now checks Rust files (issue #784), so previously silent
 # ssh2 Session::handshake calls with no host-key verification are now
 # reported.
-CACHE_VERSION = 60
+# v61: LOG002 now checks C# files (issue #703), so previously silent
+# ILogger / Serilog calls with user input interpolated or concatenated
+# into the message are now reported.
+CACHE_VERSION = 61
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -11438,6 +11441,7 @@ _LOG002_WRAP_SANITIZERS = (
     r"html\.escape", r"escape", r"encodeURIComponent", r"encodeURI",
     r"QueryEscape", r"strconv\.Quote", r"CGI\.escape",
     r"encode_www_form_component",
+    r"(?:Uri|HttpUtility|WebUtility)\.(?:EscapeDataString|UrlEncode|HtmlEncode)",
 )
 
 # Function-name pattern for _iter_call_args, per language (the sink
@@ -11456,6 +11460,10 @@ _LOG002_CALL = {
     "rb": r"(?:\bRails\.logger\.(?:info|debug|warn|error|fatal)\b|"
           r"(?<![\w.])logger\.(?:info|debug|warn|error|fatal)\b|"
           r"\b(?:STDOUT|\$stdout)\.puts\b|(?<![\w.])puts\b)",
+    # C# (issue #703): same ILogger / Serilog shapes as _LOG_SINKS.
+    "cs": r"(?:\.(?:LogTrace|LogDebug|LogInformation|LogWarning"
+          r"|LogError|LogCritical)"
+          r"|\bLog\.(?:Verbose|Debug|Information|Warning|Error|Fatal))",
 }
 
 
@@ -11477,7 +11485,7 @@ def _log002_sanitised_text(text, name):
     replace/gsub on it, a newline-pattern re.sub/preg_replace with it
     as the subject, or a quoting/encoding call wrapping it."""
     pat = _log002_name_pat(name)
-    if re.search(pat + r"\s*\.\s*(?:replace|gsub)\s*\([^)]*\\[nr]",
+    if re.search(pat + r"\s*\.\s*(?:replace|Replace|gsub)\s*\([^)]*\\[nr]",
                  text):
         return True
     if re.search(r"(?:re\.sub|preg_replace)\s*\([^)]*\\[nr][^)]*"
@@ -11561,6 +11569,17 @@ def _log002_built(first, lang, name):
     elif lang == "rb":
         if re.search(r"#\{\s*" + pat, first) or \
                 re.search(r"#@" + re.escape(name) + r"(?![\w])", first):
+            return True
+    elif lang == "cs":
+        # $"...{name}..." / $@"...{name}..." / @$"...{name}..."
+        # interpolation, or a string.Format build naming it. A
+        # structured template ("... {Username}", username) has no
+        # $ prefix and the value is a later argument, so it stays
+        # silent.
+        if re.search(r'\$@?"[^"]*\{\s*' + pat, first) or \
+                re.search(r'@\$"[^"]*\{\s*' + pat, first):
+            return True
+        if re.search(r"\bstring\.Format\s*\([^)]*" + pat, first):
             return True
     return False
 
@@ -16102,7 +16121,7 @@ RULES = [
     ("TLS002", ("js", "py", "go", "php", "rb", "cs"), rule_TLS002),
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
-    ("LOG002", ("js", "py", "go", "php", "rb"), rule_LOG002),
+    ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("HDR002", ("js", "py", "go"), rule_HDR002),
