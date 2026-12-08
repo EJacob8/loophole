@@ -11664,6 +11664,27 @@ class TestDocstringUsage(unittest.TestCase):
                             self._docstring())
         self._assert_single_valid_choice(values, "docstring usage block")
 
+    def test_help_and_docstring_list_full_language_scope(self):
+        """Top-level --help and the module docstring must list the full
+        language scope (issue #786): Ruby, Rust, C# and Dockerfiles,
+        plus Terraform and Kubernetes manifests, alongside JS/TS,
+        Python, Go and PHP."""
+        proc = subprocess.run(
+            [sys.executable, SCANNER, "--help"],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(proc.returncode, 0,
+                         "loophalt --help must exit 0")
+        for text, where in ((proc.stdout, "--help"),
+                            (self._docstring(), "module docstring")):
+            joined = " ".join(text.split())
+            for lang in ("Ruby", "Rust", "C#", "Terraform",
+                         "Kubernetes", "Dockerfiles"):
+                self.assertIn(lang, joined,
+                              f"{where} does not list {lang}")
+            self.assertNotIn("Go and PHP", joined,
+                             f"{where} still lists only the four "
+                             "original languages")
+
     def test_readme_severity_examples_are_single_valid_choices(self):
         with open(os.path.join(ROOT, "README.md"),
                   encoding="utf-8") as fh:

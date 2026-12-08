@@ -2,7 +2,8 @@
 """
 Loophalt — a lightweight static security scanner for catching loophalts in code.
 
-Scans JavaScript/TypeScript, Python, Go and PHP for common security flaws:
+Scans JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C# and Dockerfiles,
+plus Terraform and Kubernetes manifests, for common security flaws:
 hardcoded secrets, SQL injection, XSS, command injection, path traversal,
 insecure randomness, weak crypto, eval(), SSRF, missing auth, CORS/JWT/TLS
 misconfigurations and debug leaks — with lightweight taint tracking from
@@ -19156,7 +19157,9 @@ def build_parser():
     p = argparse.ArgumentParser(
         prog="loophalt",
         description="Loophalt v%s — static security scanner for "
-                    "JS/TS, Python, Go and PHP." % VERSION)
+                    "JS/TS, Python, Go, PHP, Ruby, Rust, C# and "
+                    "Dockerfiles, plus Terraform and Kubernetes "
+                    "manifests." % VERSION)
     sub = p.add_subparsers(dest="command", required=True)
     s = sub.add_parser("scan", help="scan files or directories")
     s.add_argument("paths", nargs="*", metavar="path",
