@@ -11936,11 +11936,109 @@ def _ldap001_cs(ctx):
     return out
 
 
+# Rust (ldap3 crate): a `.search(` / `.search_ext(` call only counts
+# when the file actually uses ldap3 — .search exists on other types
+# too (same gate shape as the js/py _LDAP_GATE).
+_LDAP_RS_GATE = re.compile(r"ldap3::|use\s+ldap3\b|LdapConn")
+_LDAP_RS_SINK = r"\.search(?:_ext)?"
+
+
+def _ldap001_rs_dynamic(ctx, value, i):
+    """(taint_var, taint_src) when a Rust filter value is built from
+    input, else None.
+
+    A tainted variable, a format! interpolation, a concatenation or a
+    filter held in a variable whose `let` binding is built that way
+    counts as dynamic; a static literal or an untainted variable /
+    constant stays silent.
+    """
+    value = value.strip()
+    if value.startswith("&"):
+        value = value[1:].strip()
+    if is_single_string_literal(value):
+        return None  # static filter: safe
+    taint_var, taint_src = ctx.flow(value, i)
+    dynamic = (taint_var or taint_src
+               or re.search(r"format!\s*\(\s*\"[^\"]*\{[^}]*\}", value)
+               or re.search(r"\"\s*\+\s*|\+\s*\"", value))
+    if dynamic:
+        return taint_var, taint_src
+    # A filter held in a variable: resolve its `let` binding (same shape
+    # as the NOSQL001 Rust branch) and judge the binding instead.
+    for name in re.findall(r"\b([A-Za-z_]\w*)\b", _strip_strings(value)):
+        pat_let = re.compile(
+            r"^\s*let\s+(?:mut\s+)?" + re.escape(name)
+            + r"\b(?:\s*:[^=]+)?\s*=\s*(.+)")
+        for j in range(i - 1, 0, -1):
+            lm = pat_let.match(_code_line(ctx.lines[j - 1], "rs"))
+            if lm:
+                rhs = lm.group(1).strip()
+                if rhs.startswith("&"):
+                    rhs = rhs[1:].strip()
+                if is_single_string_literal(rhs):
+                    return None
+                t2, s2 = ctx.flow(rhs, j)
+                if (t2 or s2
+                        or re.search(r"format!\s*\(\s*\"[^\"]*\{[^}]*\}",
+                                    rhs)
+                        or re.search(r"\"\s*\+\s*|\+\s*\"", rhs)):
+                    return t2, s2
+                break
+    return None
+
+
+def _ldap001_rs(ctx):
+    """Rust branch: ldap3 .search / .search_ext with a dynamic filter.
+
+    The filter is the 3rd argument of search(base, scope, filter,
+    attrs); a call may span lines, so arguments are collected with
+    _iter_call_args like LOG002 does.
+    """
+    out = []
+    if not _gated_search(_LDAP_RS_GATE, "\n".join(ctx.lines)):
+        return out
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "rs")
+        if not re.search(_LDAP_RS_SINK + r"\s*\(", code):
+            continue  # no sink on this line, or only inside a comment
+        # _iter_call_args yields one arg string per `.search(` on the
+        # raw line, in order — keep only the ones outside a string
+        # literal, so a sink named in a string stays silent.
+        keep = {k for k, m in enumerate(
+            re.finditer(_LDAP_RS_SINK + r"\s*\(", line))
+            if not _in_string(line, m.start(), "rs")}
+        for k, args in enumerate(
+                _iter_call_args(ctx.lines, i, _LDAP_RS_SINK)):
+            if k not in keep:
+                continue
+            parts = _split_top_level_args(args)
+            if len(parts) < 3:
+                continue
+            flow = _ldap001_rs_dynamic(ctx, parts[2], i)
+            if flow is not None:
+                taint_var, taint_src = flow
+                out.append(ctx.hit(
+                    "LDAP001", "high",
+                    "LDAP injection via unescaped input", i,
+                    "Building LDAP filters from raw input lets attackers "
+                    "inject wildcards and boolean clauses ((|(uid=*))) to "
+                    "enumerate the directory or bypass authentication.",
+                    "Escape filter values per RFC 4515 (* ( ) \\ NUL -> "
+                    "\\2a \\28 \\29 \\5c \\00) — ldap3 takes the filter as a "
+                    "plain string, so escape by hand or build it with an "
+                    "escaping helper; never concat raw input into a "
+                    "filter.",
+                    taint=_taint_note(taint_var, taint_src, "ldap_search")))
+    return out
+
+
 def rule_LDAP001(ctx):
     """LDAP filter/DN built from unescaped user input."""
     out = []
     if ctx.lang == "cs":
         return _ldap001_cs(ctx)
+    if ctx.lang == "rs":
+        return _ldap001_rs(ctx)
     sink = _LDAP_SINKS.get(ctx.lang)
     if not sink:
         return out
@@ -16238,7 +16336,7 @@ RULES = [
     ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
-    ("LDAP001", ("js", "py", "php", "rb", "cs"), rule_LDAP001),
+    ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
     ("HDR002", ("js", "py", "go"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs"), rule_SSTI001),

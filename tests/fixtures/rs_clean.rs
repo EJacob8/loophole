@@ -185,3 +185,17 @@ fn random_iv_cbc(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
     let _ok2 = cbc::Encryptor::<Aes128>::new(key.into(), rng_iv.into()); // CRY004-safe: RNG IV
     let _ok3 = cbc::Decryptor::<Aes128>::new(key.into(), b"short".into()); // CRY004-safe: short literal
 }
+
+// LDAP001 clean (issue #707): static filter literals stay silent —
+// inline, via a variable holding a literal, and via a format! with no
+// interpolation.
+async fn ldap_lookup_safe(conn: &mut LdapConn) {
+    let (_rs, _res) = conn.search("dc=example,dc=com", Scope::Subtree,
+        "(objectClass=user)", vec!["cn"]).await.unwrap(); // LDAP001-safe: static filter
+    let filter = "(objectClass=user)";
+    let (_rs2, _res2) = conn.search_ext("dc=example,dc=com", Scope::Subtree,
+        &filter, vec!["cn"]).await.unwrap(); // LDAP001-safe: variable holding a literal
+    let (_rs3, _res3) = conn.search("dc=example,dc=com", Scope::Subtree,
+        &format!("(objectClass=user)"), vec!["cn"]).await.unwrap(); // LDAP001-safe: format! without interpolation
+    let _ = (_rs, _res, _rs2, _res2, _rs3, _res3);
+}

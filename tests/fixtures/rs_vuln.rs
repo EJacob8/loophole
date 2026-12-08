@@ -243,3 +243,16 @@ fn fixed_iv_cbc(key: &GenericArray<u8, U16>) {
     let _e4 = cbc::Encryptor::new_from_slices(key, b"1234567890123456"); // CRY004
     let _e5 = Encryptor::new(key, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8].into()); // CRY004
 }
+
+// LDAP injection (issue #707): ldap3 filter built from user input — the
+// issue's format! case (multi-line call) and a filter held in a
+// variable, resolved via its `let` binding, via search_ext.
+async fn ldap_lookup(conn: &mut LdapConn) {
+    let username = std::env::args().nth(1).unwrap();
+    let (rs, _res) = conn.search("dc=example,dc=com", Scope::Subtree, // LDAP001
+        &format!("(uid={})", username), vec!["cn"]).await.unwrap();
+    let filter = format!("(uid={})", username);
+    let (_rs2, _res2) = conn.search_ext("dc=example,dc=com", Scope::Subtree, // LDAP001
+        &filter, vec!["cn"]).await.unwrap();
+    let _ = (rs, _res, _rs2, _res2);
+}
