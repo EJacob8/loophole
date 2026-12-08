@@ -293,3 +293,9 @@ public void DownloadFtpFile()
     var ftpRequest2 = FtpWebRequest.Create(new Uri("ftp://example.com/file.txt")); // CLEAR001
     var ftpRequest3 = WebRequest.Create("ftp://example.com/file.txt"); // CLEAR001
 }
+
+// --- Issue #783: DBG001 developer exception page wired unconditionally ---
+public void ConfigureDebugPage(WebApplication app)
+{
+    app.UseDeveloperExceptionPage(); // DBG001
+}
