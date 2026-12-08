@@ -323,7 +323,7 @@ EXPECTED = {
                    "REDOS001", "REDOS002", "LOG001", "LOG002", "ZIP001", "TLS002", "CRY001", "CRY005",
                    "LDAP001", "CSRF001", "HDR001", "DESER001", "DBG001",
                    "CRY002", "CRY003", "SEC003", "SEC004", "XPATH001", "CRY006", "EVAL005",
-                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008"},
+                   "EXTRACT001", "LS001", "MSG001", "CLEAR001", "CRY007", "SEC007", "EVAL008", "TIMEOUT001"},
     "ts_vuln.ts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.mts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
     "ts_vuln.cts": {"SQLI001", "SSRF001", "PATH001", "PATH002", "HDR001"},
@@ -334,7 +334,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -401,8 +401,7 @@ CLEAN = ["js_clean.js", "ts_clean.ts", "ts_clean.mts", "php_clean.phtml", "py_cl
 # fixture. EXEMPT_MATRIX lists the supported pairs that never fire on
 # any vulnerable fixture – no fixture exercises them yet (their counts
 # are derived directly from PINNED_MATRIX, EXEMPT_MATRIX, and RULES).
-# When a contributor
-# adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
+# When a contributor# adds coverage for an exempt pair, they move it to PINNED_MATRIX in the
 # same PR; when a pinned pair stops firing, test_fixture_matrix_pinned
 # fails and names it.
 #
@@ -432,6 +431,7 @@ PINNED_MATRIX = {
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
     ("CORS002", "rb"),
     ("CRLF001", "js"), ("CRLF001", "php"), ("CRLF001", "py"), ("CRLF001", "rb"),
+    ("CRLF001", "cs"),
     ("CRLF002", "php"),
     ("CRY001", "cs"), ("CRY001", "go"), ("CRY001", "js"), ("CRY001", "php"),
     ("CRY001", "py"), ("CRY001", "rb"), ("CRY001", "rs"), ("CRY002", "cs"),
@@ -448,7 +448,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
     ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
-    ("DISP001", "php"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
+    ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
@@ -491,7 +491,7 @@ PINNED_MATRIX = {
     ("SSRF001", "go"), ("SSRF001", "js"), ("SSRF001", "php"), ("SSRF001", "py"),
     ("SSRF001", "rb"), ("SSRF001", "cs"), ("SSRF001", "rs"), ("SSTI001", "go"), ("SSTI001", "js"), ("SSTI001", "php"),
     ("SSTI001", "py"), ("SSTI001", "rb"), ("SSTI001", "rs"), ("TF001", "tf"), ("TF002", "tf"), ("TF003", "tf"), ("TF004", "tf"),
-    ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
+    ("TIMEOUT001", "js"), ("TIMEOUT001", "py"), ("TIMEOUT001", "rb"), ("TIMEOUT001", "rs"), ("TLS001", "js"), ("TLS001", "php"), ("TLS001", "py"),
     ("TLS001", "rb"), ("TLS001", "rs"), ("TLS002", "cs"), ("TLS002", "go"), ("TLS002", "js"),
     ("TLS002", "php"), ("TLS002", "py"), ("TLS002", "rb"), ("TLS003", "js"),
     ("TLS003", "php"), ("TLS003", "py"), ("TLS003", "rb"), ("TLS003", "rs"),
@@ -1468,7 +1468,7 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 94 = 74 before the SEC007 fixture block (issue #571) plus
+        # 103 = 74 before the SEC007 fixture block (issue #571) plus
         # the five findings that block adds, plus the four MASS001
         # findings (issue #364), plus the nine findings the issue #222
         # fixture lines add: SEC001 (high) on the api_key assignment,
@@ -1479,11 +1479,12 @@ class TestFixtures(unittest.TestCase):
         # PATH001 + one SSRF001 (all high) from #222, plus the two
         # LOG002 (medium) findings from the issue #572 fixture lines,
         # plus the two LIB001 (high) findings from the issue #723
-        # fixture lines.
-        self.assertEqual(len(lines), 96)
+        # fixture lines, plus the seven DISP001 (high) findings from
+        # the issue #359 fixture lines.
+        self.assertEqual(len(lines), 103)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 66)
+        self.assertEqual(len(errors), 73)
         self.assertEqual(len(warnings), 30)
         for line in lines:
             self.assertRegex(
@@ -1517,13 +1518,14 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 66: 49 before either block plus two high findings from the
+        # 73: 49 before either block plus two high findings from the
         # SEC007 block (SEC001 on the api_key assignment, SSRF001 on the
         # tainted-URL line), four high MASS001 findings (issue #364),
         # nine high findings from the issue #222 lines (eight
-        # PATH001, one SSRF001), and two high LIB001 findings from the
-        # issue #723 lines.
-        self.assertEqual(len(lines), 66)
+        # PATH001, one SSRF001), two high LIB001 findings from the
+        # issue #723 lines, plus seven high DISP001 findings
+        # (issue #359).
+        self.assertEqual(len(lines), 73)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -6212,6 +6214,48 @@ class TestFixtures(unittest.TestCase):
                          "same-line timeout assignment before the "
                          "start call must stay silent")
 
+    def test_issue302_timeout001_js(self):
+        """Issue #302: TIMEOUT001 ported to JavaScript — a bare
+        fetch() / axios call fires, the same call with an explicit
+        timeout stays silent. A call spanning lines fires on its
+        opening line, exactly like the Python branch does for
+        requests.get( — a line scanner cannot see the timeout on
+        the later lines."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def js_findings(src, rule="TIMEOUT001"):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".js", mode="w", delete=False) as tmp:
+                tmp.write(src)
+                path = tmp.name
+            try:
+                out = loophalt.scan_file(path)
+                return [f for f in out if f.rule_id == rule]
+            finally:
+                os.unlink(path)
+
+        vuln = js_findings(
+            "fetch(\"/api/data\");\n"
+            "axios.get(\"/api/data\");\n"
+            "axios.post(\"/api/data\", { item: 1 });\n"
+            "axios.request({ url: \"/api/data\" });\n"
+            "axios(\"/api/data\");\n"
+            "fetch(\n"
+            "  \"/api/data\"\n"
+            ");\n")
+        self.assertEqual({f.line for f in vuln}, {1, 2, 3, 4, 5, 6},
+                         "bare fetch/axios calls must fire TIMEOUT001")
+        clean = js_findings(
+            "fetch(\"/api/data\", { signal: AbortSignal.timeout(5000) });\n"
+            "const c = new AbortController();\n"
+            "fetch(\"/api/data\", { signal: c.signal });\n"
+            "axios.get(\"/api/data\", { timeout: 5000 });\n"
+            "axios.get(\"/api/data\", { signal: AbortSignal.timeout(5000) });\n"
+            "axios.post(\"/api/data\", { item: 1 }, { timeout: 5000 });\n")
+        self.assertEqual(clean, [],
+                         "calls with an explicit timeout must stay silent")
+
     def test_issue43_rust(self):
         """Issue #43: Rust support — detection, taint sources, and core
         sink rules. env::args() / stdin taint flows into Command::new
@@ -7362,6 +7406,65 @@ class TestFixtures(unittest.TestCase):
             # only DISP001 flags on the variable-variable line
             self.assertEqual(
                 [f.rule_id for f in findings if f.line == 9],
+                ["DISP001"])
+        finally:
+            os.unlink(path)
+
+    def test_disp001_python_dynamic_dispatch(self):
+        """DISP001 (issue #359): getattr / setattr with a tainted
+        attribute name fire, as do __getattribute__ / __setattr__ and
+        operator.attrgetter; literal names, names built only from
+        constants, method-call spellings, string mentions and comments
+        stay silent."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "method = request.args.get(\"method\")\n"               # 1
+            "result = getattr(obj, method)()\n"                    # 2 DISP001
+            "setattr(obj, request.args.get(\"attr\"), value)\n"     # 3 DISP001
+            "name = getattr(user, \"display_name\")\n"              # 4 silent
+            "method2 = getattr(handler, \"list_items\")\n"          # 5 silent
+            "getattr(obj, \"run_\" + method)\n"                     # 6 DISP001
+            "getattr(obj, f\"do_{method}\")\n"                       # 7 DISP001
+            "getattr(obj, \"do_%s\" % method)\n"                    # 8 DISP001
+            "getattr(obj, \"do_{}\".format(method))\n"              # 9 DISP001
+            "attr = f\"do_{method}\"\n"                              # 10
+            "getattr(obj, attr)\n"                                 # 11 DISP001
+            "obj.__getattribute__(method)\n"                       # 12 DISP001
+            "obj.__setattr__(method, 1)\n"                         # 13 DISP001
+            "import operator\n"                                   # 14
+            "get = operator.attrgetter(method)\n"                  # 15 DISP001
+            "get2 = operator.attrgetter(\"name\")\n"                # 16 silent
+            "getattr(obj, \"a\" + \"b\")\n"                           # 17 silent
+            "# getattr(obj, method)\n"                             # 18 silent
+            "s = \"getattr(obj, method)\"\n"                        # 19 silent
+            "x = \"static\"\n"                                      # 20
+            "getattr(obj, \"pre_\" + x)\n"                          # 21 silent
+            "getattr(obj, f\"pre_{x}\")\n"                           # 22 silent
+            "getattr(obj, \"method\")\n"                            # 23 silent
+            "obj.getattr(method)\n"                                # 24 silent
+            "f = getattr\n"                                       # 25 silent
+            "getattr(obj)\n"                                       # 26 silent
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (2, 3, 6, 7, 8, 9, 11, 12, 13, 15):
+                self.assertIn(("DISP001", ln), by_key,
+                              f"DISP001 line {ln} missing")
+                self.assertEqual(by_key[("DISP001", ln)].severity, "high")
+            self.assertIn("method", by_key[("DISP001", 2)].taint)
+            self.assertIn("method", by_key[("DISP001", 11)].taint)
+            for ln in (4, 5, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            # only DISP001 flags on the getattr line, not EVAL001
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 2],
                 ["DISP001"])
         finally:
             os.unlink(path)
@@ -11240,15 +11343,19 @@ class TestCache(unittest.TestCase):
         LOG002 was ported to C# (issue #703), to 62 when
         SEC001/SEC002 learned numeric/`_N`-suffixed secret
         names (issue #769), and to 63 when DBG001 was ported
-        to C# (issue #783), and to 64 when AUTH001 was ported to Rust
-        (issue #775); the version-3 rejection
-        behaviour is unchanged."""
+        to C# (issue #783), and to 64 when
+        TIMEOUT001 was ported to JavaScript (issue #302), and to 65 when
+        DISP001 was ported to Python (issue #359), and to 66 when
+        AUTH001 was ported to Rust (issue #775); the version-3
+        rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 64,
-                         "CACHE_VERSION must be 64 after the "
-                         "AUTH001 Rust port (issue #775) landed on top of "
-                         "the DBG001 C# port (issue #783) landed on top of the "
+        self.assertEqual(loophalt.CACHE_VERSION, 66,
+                         "CACHE_VERSION must be 66 after the "
+                         "AUTH001 Rust port (issue #775) landed on top of the "
+                         "DISP001 Python port (issue #359) landed on top of the "
+                         "TIMEOUT001 JavaScript port (issue #302) landed on top of the "
+                         "DBG001 C# port (issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
@@ -11267,9 +11374,7 @@ class TestCache(unittest.TestCase):
                          "port (issue #692) landed on top of the SSRF001 C# and "
                          "Rust port (issue #476) landed on top of the JWT001 C# port "
                          "(issue #470) landed on top of HDR002 "
-                         "(issue #478) landed on top of LOG002 (issue #572) landed on top of the AUTH001 Ruby "
-                         "port (issue #355) landed on top of the DBG001 Ruby "
-                         "port (issue #295) landed on top of taint flowing "
+                         "(issue #478) landed on top of LOG002 (issue #572) landed on top of the AUTH001 Ruby "                         "port (issue #355) landed on top of the DBG001 Ruby "
                          "through derived expressions (issue #222) on top "
                          "of the CRY004 Ruby port (issue #289) on top of "
                          "CSRF002 (issue #309), the CORS001 Rust port "
@@ -14538,11 +14643,13 @@ class TestIssue691LongLines(unittest.TestCase):
     # single long line, line 7). This is the raw scan_file count: the
     # CLI later dedupes same-line findings that share snippet/taint
     # (SQLI001's 906 call sites collapse to 1 there), but the raw scan
-    # pins one finding per sink call.
+    # pins one finding per sink call. TIMEOUT001 counts 2 — one bare
+    # fetch() and one bare axios.get() on the line; the JS branch
+    # reports one finding per call kind per line (issue #302).
     EXPECTED_SINKS_COUNTS = {
         "CMD001": 1811, "CRY007": 1, "EVAL001": 1, "EVAL002": 1,
         "JWT002": 1, "REDIR001": 1, "REDIR002": 1, "SQLI001": 906,
-        "SSRF001": 1, "XSS001": 1, "XSS002": 1,
+        "SSRF001": 1, "TIMEOUT001": 2, "XSS001": 1, "XSS002": 1,
     }
 
     def test_minified_sinks_fixture_fast(self):
@@ -15110,6 +15217,70 @@ class TestRedir001Cs(unittest.TestCase):
             '    LocalRedirect(next);\n'
             '    LocalRedirectPermanent(next);\n'
             '    return Redirect("/home");\n'
+            '}\n'
+        )
+        self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestCrlf001Cs(unittest.TestCase):
+    """Issue #777: CRLF001 C# Response.Headers.Add/Append and indexer writes."""
+
+    def _scan_cs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "CRLF001"]
+        finally:
+            os.unlink(path)
+
+    def test_tainted_header_writes_flag_medium_with_taint(self):
+        cases = [
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Add("X-User", u);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    Response.Headers.Add("X-User", Request.Query["name"]);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Append("X-User", u);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers["X-User"] = u;\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Add("X-User", $"Hello {u}");\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    Response.Headers.Add("X-User", "Hello " + u);\n'
+             '}\n'),
+            ('public void Go(HttpRequest Request, HttpResponse Response) {\n'
+             '    var u = Request.Query["name"];\n'
+             '    HttpContext.Response.Headers.Add("X-User", u);\n'
+             '}\n'),
+        ]
+        for src in cases:
+            hits = self._scan_cs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 CRLF001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "medium")
+            self.assertTrue(hits[0].taint)
+
+    def test_literal_and_commented_header_writes_stay_silent(self):
+        clean = (
+            'public void Safe(HttpResponse Response) {\n'
+            '    Response.Headers.Add("X-Static", "fixed-value");\n'
+            '    Response.Headers["X-Static"] = "fixed-value";\n'
+            '    Response.Headers.Append("X-Static", "fixed-value");\n'
+            '    // Response.Headers.Add("X-User", userInput);\n'
             '}\n'
         )
         self.assertEqual(self._scan_cs(clean), [])

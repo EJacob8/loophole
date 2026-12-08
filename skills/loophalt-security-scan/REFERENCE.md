@@ -105,7 +105,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | TLS004 | CWE-295 | go |
 | TLS005 | CWE-295 | cs |
 | CORS002 | CWE-942 | js,py,go,php,rb |
-| CRLF001 | CWE-113 | js,py,php,rb |
+| CRLF001 | CWE-113 | js,py,php,rb,cs |
 | CRLF002 | CWE-113 | php |
 | CMP001 | CWE-208 | js,py,go,php,rb |
 | REDIR002 | CWE-601 | js |
@@ -116,13 +116,13 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DESER003 | CWE-502 | rb |
 | DESER004 | CWE-502 | cs |
 | MASS001 | CWE-915 | rb,py,go |
-| DISP001 | CWE-470 | rb,php |
+| DISP001 | CWE-470 | rb,php,py |
 | SEC006 | CWE-798 | js,py,go,php,rb,cs,rs,tf,yaml,docker |
 | SEC007 | CWE-598 | py,js |
 | PERM001 | CWE-732 | js,py,go,php,rb,rs |
 | BIND001 | CWE-200 | js,py,go,php,rb,rs,cs |
 | SSH001 | CWE-295 | js,py,go,php,rb,rs |
-| TIMEOUT001 | CWE-400 | py,rb,rs,cs |
+| TIMEOUT001 | CWE-400 | py,rb,js,rs,cs |
 | DOS001 | CWE-400 | go |
 | PLG001 | CWE-829 | go |
 | EXC001 | CWE-703 | py,js,php,go,cs |

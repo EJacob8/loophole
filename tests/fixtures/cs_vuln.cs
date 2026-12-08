@@ -299,3 +299,14 @@ public void ConfigureDebugPage(WebApplication app)
 {
     app.UseDeveloperExceptionPage(); // DBG001
 }
+
+// --- Issue #777: CRLF001 user input written into response headers (C#) ---
+public void SetUserHeader(HttpRequest Request, HttpResponse Response)
+{
+    var headerUser = Request.Query["name"]; // tainted
+    Response.Headers.Add("X-User", headerUser); // CRLF001
+    Response.Headers.Add("X-User", $"Hello {headerUser}"); // CRLF001 (interpolated)
+    Response.Headers.Add("X-User", "Hello " + headerUser); // CRLF001 (concatenated)
+    Response.Headers["X-User"] = headerUser; // CRLF001 (indexer)
+    Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
+}

@@ -193,8 +193,16 @@ VERSION = "1.4.0"
 # into the message are now reported.
 # v63: DBG001 now checks C# files (issue #783), so a previously silent
 # unconditional UseDeveloperExceptionPage() call is now reported and
+# v64: TIMEOUT001 now checks JavaScript fetch/axios calls (issue #302),
+# so previously silent bare fetch()/axios calls are now reported and
 # caches need rescanning.
-CACHE_VERSION = 64
+# v65: DISP001 now checks Python files (issue #359), so previously silent
+# getattr / setattr calls with user-controlled attribute names are now
+# reported and caches need rescanning.
+# v66: AUTH001 now checks Rust files (issue #775), so previously silent
+# axum / actix-web admin routes without auth middleware are now reported
+# and caches need rescanning.
+CACHE_VERSION = 66
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7313,8 +7321,10 @@ def rule_EVAL004(ctx):
 
 
 # ---------------------------------------------------------------------------
-# DISP001 — Ruby dynamic dispatch: send / public_send / __send__ /
-# constantize on user-controlled input
+# DISP001 — dynamic dispatch on user-controlled input: Ruby send /
+# public_send / __send__ / constantize, PHP call_user_func and variable
+# method calls / variables, Python getattr / setattr / __getattribute__ /
+# __setattr__ / operator.attrgetter
 # ---------------------------------------------------------------------------
 
 def _rb_allowlist_hit(code, name):
@@ -7380,7 +7390,70 @@ def rule_DISP001(ctx):
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
-    ($obj->$method()), and variable variables ($$var / ${$var})."""
+    ($obj->$method()), and variable variables ($$var / ${$var}).
+    Python: getattr / setattr with a tainted attribute name, plus
+    obj.__getattribute__ / obj.__setattr__ and operator.attrgetter."""
+    if ctx.lang == "py":
+        out = []
+        # getattr(obj, name[, default]) / setattr(obj, name, value): the
+        # attribute NAME is the second argument; the object and the value
+        # are inert. obj.__getattribute__(name) /
+        # obj.__setattr__(name, value) take the name first, and
+        # operator.attrgetter(name, ...) takes one name per argument.
+        # call_args_all skips matches inside strings and # comments
+        # (issue #386), so a sink named only in either stays silent.
+        sinks = [
+            ("getattr", r"(?<![\w.])getattr", 1, False),
+            ("setattr", r"(?<![\w.])setattr", 1, False),
+            ("__getattribute__", r"\.__getattribute__", 0, False),
+            ("__setattr__", r"\.__setattr__", 0, False),
+        ]
+        if _py_imports_module(ctx.lines, "operator"):
+            sinks.append(
+                ("operator.attrgetter",
+                 r"(?<![\w.])operator\s*\.\s*attrgetter", 0, True))
+        for name, pat, name_idx, all_args in sinks:
+            for i, line in enumerate(ctx.lines, 1):
+                for args in call_args_all(line, pat, lang="py"):
+                    parts = _split_top_level_args(args)
+                    names = parts if all_args else (
+                        [parts[name_idx]] if len(parts) > name_idx else [])
+                    for first in names:
+                        first = first.strip()
+                        if not first:
+                            continue
+                        # Literal attribute names are safe, as literal
+                        # method names are in the Ruby branch — and the
+                        # check must come first, since a literal naming a
+                        # tainted variable ("method") is inert text, not a
+                        # reference to that variable. A dynamically built
+                        # name (f-string, %, .format, concatenation) is
+                        # caught by ctx.flow whenever user input flows
+                        # into it, tainted variable or direct source
+                        # alike — the taint engine tracks formatted
+                        # assignments, so no separate dynamic check is
+                        # needed, and a name built only from constants
+                        # stays silent.
+                        if (is_string_literal(first)
+                                or is_single_string_literal(first)):
+                            continue
+                        taint_var, taint_src = ctx.flow(first, i)
+                        if taint_var is None and taint_src is None:
+                            continue
+                        out.append(ctx.hit(
+                            "DISP001", "high",
+                            f"{name}() with user-controlled attribute name",
+                            i,
+                            f"{name}() turns a string into an attribute "
+                            "lookup, so a user-controlled attribute name "
+                            "hands the attacker every attribute on the "
+                            "object — including private and dunder ones.",
+                            "Only dispatch attribute names from an "
+                            "allowlist, or map the input to a fixed set "
+                            "of attributes.",
+                            taint=_taint_note(taint_var, taint_src,
+                                             f"{name}()")))
+        return out
     if ctx.lang == "php":
         out = []
         for i, line in enumerate(ctx.lines, 1):
@@ -14117,6 +14190,53 @@ def _crlf001_rb(ctx, why, fix):
     return out
 
 
+_CRLF001_CS_SINK = (r"(?:HttpContext\s*\.\s*)?Response\s*\.\s*Headers"
+                   r"\s*\.\s*(?:Add|Append)")
+_CRLF001_CS_INDEXER = re.compile(
+    r"(?:HttpContext\s*\.\s*)?Response\s*\.\s*Headers\s*\[\s*"
+    r"(?:\"[^\"]*\"|'[^']*')\s*\]\s*=\s*(.+)$")
+
+
+def _crlf001_cs(ctx, why, fix):
+    """C# response-header writes (CRLF001, issue #777).
+
+    ASP.NET Core sinks: ``Response.Headers.Add(name, value)`` /
+    ``Append(name, value)`` (also via ``HttpContext.Response``) and the
+    indexer form ``Response.Headers["X-..."] = value``. The value is
+    the second argument of Add/Append, or the indexer RHS. A fixed
+    literal value stays silent; a tainted value — direct from the
+    request, via a tainted variable, or built by concatenation /
+    interpolation — is flagged, reusing ``ctx.flow()`` like the other
+    languages. Comment text is stripped first, so a sink named only
+    in a comment stays silent.
+    """
+    out = []
+    for i, raw in enumerate(ctx.lines, 1):
+        line = _code_line(raw, "cs")
+        values = []
+        for args in call_args_all(line, _CRLF001_CS_SINK, lang="cs"):
+            parts = _split_top_level_args(args)
+            if len(parts) >= 2:
+                values.append(parts[1])
+        m = _CRLF001_CS_INDEXER.search(line)
+        if m:
+            values.append(m.group(1))
+        for value in values:
+            value = value.strip().rstrip(";")
+            if not value or is_string_literal(value):
+                continue  # fixed header value: safe
+            taint_var, taint_src = ctx.flow(value, i)
+            dynamic = (taint_var or taint_src
+                       or re.search(r"\+\s*[\"']|[\"']\s*\+|\$\"", value))
+            if dynamic:
+                out.append(ctx.hit(
+                    "CRLF001", "medium",
+                    "HTTP header injection (value from user input)", i,
+                    why, fix,
+                    taint=_taint_note(taint_var, taint_src, "header")))
+    return out
+
+
 def rule_CRLF001(ctx):
     """User-influenced value written into a response header."""
     out = []
@@ -14129,6 +14249,8 @@ def rule_CRLF001(ctx):
            "known shape (ids, tokens, filenames).")
     if ctx.lang == "rb":
         return _crlf001_rb(ctx, why, fix)
+    if ctx.lang == "cs":
+        return _crlf001_cs(ctx, why, fix)
     for i, line in enumerate(ctx.lines, 1):
         args = None
         if ctx.lang == "js":
@@ -15400,7 +15522,7 @@ def _rs_statement_text(code_lines, start):
 
 
 def rule_TIMEOUT001(ctx):
-    """HTTP client call with no timeout (Python requests / Ruby HTTParty / Rust reqwest / C# HttpClient)."""
+    """HTTP client call with no timeout (Python requests / Ruby HTTParty / JS fetch + axios / Rust reqwest / C# HttpClient)."""
     out = []
     if ctx.lang == "cs":
         # .NET's HttpClient defaults to 100s (not infinite), so firing at
@@ -15618,24 +15740,68 @@ def rule_TIMEOUT001(ctx):
                     "to the slowest legitimate response."))
         return out
     for i, line in enumerate(ctx.lines, 1):
-        m = re.search(r"\brequests\.(get|post|put|delete|head|options|"
-                      r"patch|request)\s*\(", line)
-        if not m:
-            continue
-        args = call_args(line, r"requests\." + m.group(1))
-        if args is None:
-            continue  # call spans lines; a line scanner cannot judge it
-        if re.search(r"\btimeout\s*=", args):
-            continue
-        out.append(ctx.hit(
-            "TIMEOUT001", "medium",
-            "requests call without a timeout", i,
-            "A requests call with no timeout can hang forever on a "
-            "stalled connection, piling up workers/threads until the "
-            "service stops responding (Bandit's B113). The library "
-            "default is no timeout at all.",
-            "Pass an explicit timeout, e.g. timeout=(3.05, 10) for "
-            "connect/read, sized to the slowest legitimate response."))
+        if ctx.lang == "py":
+            m = re.search(r"\brequests\.(get|post|put|delete|head|options|"
+                          r"patch|request)\s*\(", line)
+            if not m:
+                continue
+            args = call_args(line, r"requests\." + m.group(1))
+            if args is None:
+                continue  # call spans lines; a line scanner cannot judge it
+            if re.search(r"\btimeout\s*=", args):
+                continue
+            out.append(ctx.hit(
+                "TIMEOUT001", "medium",
+                "requests call without a timeout", i,
+                "A requests call with no timeout can hang forever on a "
+                "stalled connection, piling up workers/threads until the "
+                "service stops responding (Bandit's B113). The library "
+                "default is no timeout at all.",
+                "Pass an explicit timeout, e.g. timeout=(3.05, 10) for "
+                "connect/read, sized to the slowest legitimate response."))
+        elif ctx.lang == "js":
+            # fetch(url[, { signal }]) and axios.<verb>(url[, config])
+            # / axios(url[, config]) — flag when the call's own
+            # arguments carry no timeout signal. fetch() takes its
+            # timeout as a signal: AbortSignal.timeout(...) or an
+            # AbortController's signal. axios takes timeout: (ms) in
+            # its config, or a signal: too. A call spanning lines
+            # fires on its opening line, exactly like the Python
+            # branch: a line scanner cannot see the timeout on the
+            # later lines.
+            calls = []
+            if re.search(r"(?<![\w.])fetch\s*\(", line):
+                calls.append((r"fetch",
+                              r"\bsignal\s*:|AbortSignal\.timeout\s*\(",
+                              "fetch()"))
+            m = re.search(
+                r"\baxios\.(get|post|put|delete|head|options|patch|"
+                r"request)\s*\(", line)
+            if m:
+                calls.append((r"axios\." + m.group(1),
+                              r"\b(?:timeout|signal)\s*:",
+                              "axios.%s()" % m.group(1)))
+            if re.search(r"(?<![\w$.])axios\s*\(", line):
+                calls.append((r"axios", r"\b(?:timeout|signal)\s*:",
+                              "axios()"))
+            for pat, silent, label in calls:
+                args = call_args(line, pat)
+                if args is None:
+                    continue  # call spans lines
+                if re.search(silent, args):
+                    continue
+                out.append(ctx.hit(
+                    "TIMEOUT001", "medium",
+                    "%s call without a timeout" % label, i,
+                    "A %s call with no timeout can hang forever on a "
+                    "stalled connection, piling up workers/threads "
+                    "until the service stops responding. fetch() has "
+                    "no timeout by default and axios has none unless "
+                    "configured." % label,
+                    "Pass an explicit timeout, e.g. "
+                    "{ signal: AbortSignal.timeout(5000) } for fetch, "
+                    "or timeout: 5000 in the axios config, sized to "
+                    "the slowest legitimate response."))
     return out
 
 
@@ -16657,7 +16823,7 @@ RULES = [
     ("TLS004", ("go",), rule_TLS004),
     ("TLS005", ("cs",), rule_TLS005),
     ("CORS002", ("js", "py", "go", "php", "rb"), rule_CORS002),
-    ("CRLF001", ("js", "py", "php", "rb"), rule_CRLF001),
+    ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
     ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
@@ -16668,14 +16834,14 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py", "go"), rule_MASS001),
-    ("DISP001", ("rb", "php"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
-    ("TIMEOUT001", ("py", "rb", "rs", "cs"), rule_TIMEOUT001),
+    ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
@@ -17191,6 +17357,15 @@ CATALOGUE_TEXT = {
                "attacker-controlled.",
         "fix": "Use JSON for untrusted data; never Marshal.load anything you "
                "did not produce yourself.",
+    },
+    "DISP001": {
+        "title": "Dynamic dispatch on user-controlled input",
+        "why": "Dynamic dispatch turns a string into a method or attribute "
+               "lookup, so a user-controlled name hands the attacker every "
+               "method or attribute on the object — including destructive "
+               "and private ones.",
+        "fix": "Only dispatch names from an allowlist, or map the input to "
+               "a fixed set of names.",
     },
 }
 def _load_all_rule_meta():

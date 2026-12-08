@@ -6,7 +6,7 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
-- **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 64.
+- **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 66.
 
 - **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
   wired without an environment gate now fires DBG001 (medium, CWE-489):
@@ -23,6 +23,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **CLEAR001 ported to C# (fixes #785)** — `FtpWebRequest.Create(...)`, `(FtpWebRequest)WebRequest.Create("ftp://...")` and `WebRequest.Create("ftp://...")` now fire CLEAR001 (medium, CWE-319): `FtpWebRequest` is .NET's built-in FTP client and sends credentials and data in cleartext. `WebRequest.Create("https://...")` stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CLEAR001 with `js,py,go,php,rb,cs`; `CACHE_VERSION` 59.
 - **SSH001 ported to Rust (fixes #784)** — `sess.handshake(&tcp)` (ssh2 crate `Session::handshake`) with no host-key verification in the same file now fires SSH001 (high, CWE-295): the ssh2 crate performs no host-key verification by default, so the handshake succeeds against any server. A file that verifies the key against known hosts (`session.knownhosts()` + `check` / `check_port`) or compares the `session.host_key()` fingerprint stays silent. Rust fixtures extended and covered by selftest; `scan --rules` lists SSH001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 60.
+
+- **TLS003 ported to Rust (fixes #702)** — openssl `SslConnectorBuilder::set_verify(SslVerifyMode::NONE)` and a rustls custom verifier whose `verify_server_cert` body is a lone `Ok(...)` now fire TLS003 (high, CWE-295). A builder that verifies with `SslVerifyMode::PEER` (or a default `TlsConnector`), and a verifier that does real work — returning `Err(...)` on failure, a check, or a second statement — stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists TLS003 with `js,py,php,rb,rs`; `CACHE_VERSION` 53.
+
+- **XXE001 ported to C# (fixes #565)** — `XmlDocument.Load` / `LoadXml` on a document whose `XmlResolver` was never set to `null` (when the loaded XML is not a static literal), `XmlReader.Create` with `DtdProcessing.Parse` (including a settings variable carrying it), and `XDocument.Load` / `Parse` fed such a reader now fire XXE001 (high, CWE-611). Setting `doc.XmlResolver = null` (including an object-initializer assignment), `DtdProcessing.Prohibit` / `Ignore`, and loading a static literal stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists XXE001 with `py,php,cs`; `CACHE_VERSION` 51.
+
+- **XPATH001 ported to C# (fixes #568)** — `SelectSingleNode` / `SelectNodes` on an `XmlDocument` / `XmlNode`, and `Select` / `Evaluate` on an `XPathNavigator` (or a `CreateNavigator()` result), now fire XPATH001 (high, CWE-643) when the XPath expression is built from user input — a tainted variable, concatenation or `$"..."` interpolation. A literal expression stays silent, as do `Select` / `Evaluate` calls whose argument is a lambda (`=>`). C# fixtures extended and covered by selftest; `scan --rules` lists XPATH001 with `js,py,php,rb,cs`; `CACHE_VERSION` 51.
+
+- **TIMEOUT001 ported to C# (fixes #593)** — `new HttpClient(...)` now fires TIMEOUT001 (medium, CWE-400) when no `Timeout = ...` assignment appears anywhere in the file: .NET's `HttpClient` defaults to a 100s timeout, so the rule flags the missing explicit timeout rather than an unbounded wait. Any `.Timeout = ...` assignment in the file stays silent. `HttpClientFactory` clients are out of scope (they need cross-file analysis). C# fixtures extended and covered by selftest; `scan --rules` lists TIMEOUT001 with `py,rb,rs,cs`; `CACHE_VERSION` 51.
+
+- **JWT002 ported to C# (fixes #472)** — `TokenValidationParameters` with `ValidateIssuerSigningKey = false`, `ValidAlgorithms` containing `SecurityAlgorithms.None` / `"none"`, a `SignatureValidator` that builds a `JwtSecurityToken` without validation, or a `SymmetricSecurityKey` built from a weak literal (`"secret"`, `"changeme"`, `"password"`, `"123456"`, `"key"`) now fire JWT002 (high, CWE-347). `ValidateIssuerSigningKey = true` with a real key and `ValidAlgorithms` pinned to e.g. `SecurityAlgorithms.HmacSha256` stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists JWT002 with `js,py,php,go,rb,rs,cs`; `CACHE_VERSION` 51.
+
+- **New rule CMD008: Ruby `open("|…")` pipe command execution (fixes #721)** — `Kernel#open` / bare `open()` with a leading `'|'` argument now fires CMD008 (critical, CWE-78): Ruby runs the string after the pipe as a shell command, with a taint note when the pipe string carries user input (interpolation or concatenation). `File.open` / `URI.open` and a plain filename argument stay silent. Ruby fixtures extended and covered by selftest; `scan --rules` lists CMD008 with `rb`; `CACHE_VERSION` 50.
 
 - **SSTI001 ported to Rust (fixes #706)** — `Tera::one_off(tpl, ...)`, `tera.render_str(tpl, ...)` and `handlebars.render_template(tpl, ...)` (including `Handlebars::render_template`) now fire SSTI001 (high, CWE-1336) when the template argument is user input — a tainted variable, a direct `env::args()` use, a `format!` build, a `+` concatenation, or a variable built that way before the sink (including an `.as_str()` view). A literal template, a `format!` with no `{}` placeholder, and `render("name", ...)` (a fixed template name) stay silent, as do sinks named only in a comment or a string. Rust fixtures extended and covered by selftest; `scan --rules` lists SSTI001 with `js,py,go,php,rb,rs`; `CACHE_VERSION` 55.
 - **CRY004 ported to Rust (fixes #698)** — fixed bytes passed as the
@@ -85,7 +97,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   allowlist validation) or inline. Fixtures extended and covered by
   selftest; `scan --rules` lists LOG002 with `js,py,go,php,rb`;
   `CACHE_VERSION` 45.
-
+- **DISP001 ported to Python (fixes #359)** — `getattr(obj, name)` /
+  `setattr(obj, name, value)` now fire DISP001 (high, CWE-470) when the
+  attribute name is user-controlled — a tainted variable, a direct
+  `request.args` / `request.form` / `input()` use, or a name built from
+  user input with an f-string, `%` formatting, `.format()` or
+  concatenation — as do `obj.__getattribute__(name)`,
+  `obj.__setattr__(name, value)` and `operator.attrgetter(name)`.
+  Literal attribute names (`getattr(obj, "name")`) stay silent, as do
+  names built only from constants and sinks named only in a comment or
+  a string literal. Python fixtures extended and covered by selftest;
+  `scan --rules` lists DISP001 with `rb,php,py`; `CACHE_VERSION` 65.
 - **AUTH001 ported to Ruby (fixes #355)** — a Rails admin controller
   (`Admin::UsersController`, or a controller nested in `module Admin`)
   with no authentication now fires AUTH001 (medium, CWE-306) once per
@@ -295,6 +317,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   verification enabled stays silent, as do comment-only and string-only
   mentions. C# fixtures extended and covered by selftest;
   `CACHE_VERSION` 47.
+- **TIMEOUT001 ported to JavaScript (fixes #302)** — `fetch()` and
+  `axios.<verb>()` / `axios()` calls with no timeout signal now fire
+  TIMEOUT001 (medium, CWE-400), mirroring the Python `requests`
+  branch. A `signal:` (`AbortSignal.timeout(...)` or an
+  `AbortController`'s signal) on fetch, or `timeout:` / `signal:` in
+  the axios config, stays silent. A call spanning multiple lines
+  fires on its opening line, exactly like the Python branch. JS
+  fixtures extended and covered by selftest; `scan --rules` lists
+  TIMEOUT001 with `py, rb, js, rs, cs`; `CACHE_VERSION` 64.
 
 - **XPATH001 ported to Ruby (fixes #357)** — Nokogiri
   `.xpath()` / `.search()` / `.at_xpath()` / `.at()` with a user-controlled
