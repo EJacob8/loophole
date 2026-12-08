@@ -734,6 +734,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Bug fixes
 
+- **CMD003 stays silent on literal-assigned command variables (fixes #391)** — `exec.Command("sh", "-c", cmd)` fired whenever the last argument was a variable, even when that variable only ever held a string literal (`cmd := "ls"`), while the Python half (`x = "safe"; os.system(x)`) was already silent via the `shlex.quote()` helper (issue #385). The Go rule now resolves a same-file, single-assignment string literal for the trailing variable and treats it as a fixed command; a later reassignment to a source (`cmd = os.Args[1]`) or an augmented assignment (`cmd += os.Args[1]`) still fires, and the Python shell-safe check now treats a later augmented assignment the same way. Py/Go fixtures extended and covered by selftest; `CACHE_VERSION` is 67 in the merged tree so caches written before this fix are rescanned.
+
 - **SEC001/SEC002 miss suffixed secret names (fixes #769)** — a hardcoded secret whose variable name carries a numeric or `_N` suffix (`password2`, `password_2`, `my_password2`, `passwd1`, `pwd2`, `api_key2`, `api_key_2`, `access_token1`, `secret_token2`) was silently missed in every language the rules cover, because the name patterns required the assignment operator immediately after the name. The patterns now allow only a digit / `_digits` suffix before the operator, so a plural list name (`api_keys = [...]`) and a different identifier (`password_hash`, `passwordHash`) stay silent, as do placeholder values. `secret_token` joins the SEC001 name set alongside `secret_key`. Covered by selftest across js, py, go, php, cs, rs, rb, tf, yaml and Dockerfiles; `CACHE_VERSION` 62.
 
 - **Stdin scan review fixes (follow-up to #417)** — the CodeRabbit /
