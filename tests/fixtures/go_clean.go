@@ -342,6 +342,14 @@ func mongoSafeFilter(w http.ResponseWriter, r *http.Request) {
 	users.FindOne(context.Background(), filter)
 }
 
+// Issue #572: LOG002-safe log shapes — %-args and sanitised value.
+func logLoginSafe(w http.ResponseWriter, r *http.Request) {
+	username := r.FormValue("username") // tainted
+	log.Printf("Login attempt for user: %s", username) // LOG002-safe: %-args
+	safe := strings.ReplaceAll(username, "\n", "")
+	log.Println("Login attempt for user: " + safe) // LOG002-safe: sanitised
+}
+
 // --- Issue #361: EXC001-safe Go counterparts — the error is handled ---
 func readHandled() error {
 	data, err := os.ReadFile("a.txt")

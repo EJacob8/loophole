@@ -242,6 +242,11 @@ Rails.logger.warn(params[:password]) # LOG001 (direct source)
 logger.error("auth #@token") # LOG001 (shorthand interpolation)
 STDOUT.puts("secret=#{secret}") # LOG001 (STDOUT)
 puts "api_key=#{api_key}" # LOG001 (puts)
+# User input interpolated into a log message (LOG002, issue #572).
+log_name = params[:username] # tainted
+Rails.logger.info("Login attempt for user: #{log_name}") # LOG002 (interpolation)
+Rails.logger.info("Login attempt for user: " + log_name) # LOG002 (concatenation)
+
 # Tainted input interpolated into a log message (LOG002).
 username = params[:username] # tainted
 Rails.logger.info("Login attempt for user: #{username}") # LOG002

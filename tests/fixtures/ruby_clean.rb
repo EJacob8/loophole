@@ -178,6 +178,12 @@ masked = "****" + token[-4..]
 Rails.logger.info("token=#{masked}") # safe: redacted value
 logger.debug("user #{current_user.email} logged in") # safe: identity only
 puts "action: #{action}" # safe: plain action name
+# User input in logs stays clean when sanitised or passed as a
+# separate argument (LOG002, issue #572).
+log_user = params[:username] || 'guest'
+Rails.logger.info("Login attempt for user: %s", log_user) # safe: %-args (known gap)
+log_safe = log_user.gsub(/[\r\n]/, '')
+Rails.logger.info("Login attempt for user: #{log_safe}") # safe: sanitised
 # Zip extraction guarded by a destination-containment check (ZIP001).
 # Zip extraction guarded by a destination-containment check (ZIP001).
 require 'zip'

@@ -137,6 +137,12 @@ func logToken(token string) {
 	log.Printf("user token: %s", token) // LOG001
 }
 
+// Issue #572: LOG002 log injection via unsanitised user input.
+func logLogin(w http.ResponseWriter, r *http.Request) {
+	username := r.FormValue("username") // tainted
+	log.Println("Login attempt for user: " + username) // LOG002
+}
+
 func logUserInput(r *http.Request) {
 	username := r.FormValue("username") // tainted
 	log.Printf("Login attempt for user: " + username) // LOG002

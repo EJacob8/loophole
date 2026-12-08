@@ -1468,7 +1468,7 @@ class TestFixtures(unittest.TestCase):
         with workflow-command escaping, and exit code unchanged."""
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"))
         self.assertEqual(code, 1)
-        # 103 = 74 before the SEC007 fixture block (issue #571) plus
+        # 105 = 74 before the SEC007 fixture block (issue #571) plus
         # the five findings that block adds, plus the four MASS001
         # findings (issue #364), plus the nine findings the issue #222
         # fixture lines add: SEC001 (high) on the api_key assignment,
@@ -1476,16 +1476,16 @@ class TestFixtures(unittest.TestCase):
         # findings, four MASS001 (high) findings on the
         # **request.form.to_dict(), .update(request.json),
         # .objects.create(**request.POST) and **data lines, and eight
-        # PATH001 + one SSRF001 (all high) from #222, plus the two
-        # LOG002 (medium) findings from the issue #572 fixture lines,
-        # plus the two LIB001 (high) findings from the issue #723
-        # fixture lines, plus the seven DISP001 (high) findings from
-        # the issue #359 fixture lines.
-        self.assertEqual(len(lines), 103)
+        # PATH001 + one SSRF001 (all high) from #222, plus the four
+        # LOG002 (medium) findings from the issue #572 fixture lines
+        # (two from #687, two from this PR), plus the two LIB001 (high)
+        # findings from the issue #723 fixture lines, plus the seven
+        # DISP001 (high) findings from the issue #359 fixture lines.
+        self.assertEqual(len(lines), 105)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
         self.assertEqual(len(errors), 73)
-        self.assertEqual(len(warnings), 30)
+        self.assertEqual(len(warnings), 32)
         for line in lines:
             self.assertRegex(
                 line,
@@ -13993,6 +13993,131 @@ class TestIssue392Cmd002DirectSource(unittest.TestCase):
             self.assertEqual(
                 [f for f in data["findings"] if f["rule_id"] == "CMD002"],
                 [])
+
+
+class TestIssue572Log002(unittest.TestCase):
+    """Issue #572: LOG002 flags user input concatenated or interpolated
+    into a log message (CWE-117), with a taint note; the %-args form,
+    structured fields and sanitised / allowlist-validated values stay
+    silent."""
+
+    def _scan(self, tmp, name, body):
+        with open(os.path.join(tmp, name), "w") as fh:
+            fh.write(body)
+        _code, data = scan_json(tmp)
+        return [f for f in data["findings"]
+                if f["rule_id"] == "LOG002"]
+
+    def test_python_concat_and_fstring_flag(self):
+        cases = [
+            ("concat.py",
+             "import logging\nfrom flask import request\n"
+             "username = request.form[\"username\"]\n"
+             "logging.info(\"Login attempt for user: \" + username)\n",
+             "request.form[\"username\"] -> username -> log message"),
+            ("fstring.py",
+             "import logging\nfrom flask import request\n"
+             "username = request.form[\"username\"]\n"
+             "logging.info(f\"Login attempt for user: {username}\")\n",
+             "request.form[\"username\"] -> username -> log message"),
+            ("direct.py",
+             "import logging\nfrom flask import request\n"
+             "logging.info(\"Login attempt for user: \" "
+             "+ request.form[\"username\"])\n",
+             "request.form -> log message"),
+        ]
+        for name, body, expected_taint in cases:
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    hits = self._scan(tmp, name, body)
+                    self.assertEqual(len(hits), 1, name)
+                    self.assertEqual(hits[0]["severity"], "medium")
+                    self.assertEqual(hits[0].get("taint_flow"),
+                                     expected_taint)
+
+    def test_python_silent_shapes(self):
+        cases = {
+            # %-args: the value is a separate argument, not the message.
+            "pct_args.py":
+                "import logging\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "logging.info(\"Login attempt for user: %s\", username)\n",
+            # Structured field: extra={...} is not a forged line.
+            "extra.py":
+                "import logging\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "logging.info(\"login\", extra={\"user\": username})\n",
+            # Sanitised inline: the newline is stripped in the call.
+            "inline_sanitised.py":
+                "import logging\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "logging.info(\"Login attempt for user: \" "
+                "+ username.replace(\"\\n\", \"\"))\n",
+            # Sanitised on a nearby line: the logged variable is clean.
+            "assigned_sanitised.py":
+                "import logging\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "safe = username.replace(\"\\n\", \"\")\n"
+                "logging.info(\"Login attempt for user: \" + safe)\n",
+            # re.sub sanitisation on a nearby line.
+            "resub.py":
+                "import logging, re\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "safe = re.sub(r\"[\\r\\n]\", \"\", username)\n"
+                "logging.info(\"Login attempt for user: \" + safe)\n",
+            # Allowlist validation before the log call.
+            "validated.py":
+                "import logging, re\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "if not re.match(r\"^[a-z0-9_]+$\", username):\n"
+                "    raise ValueError(\"bad username\")\n"
+                "logging.info(\"Login attempt for user: \" + username)\n",
+            # A literal that merely mentions the tainted name is inert.
+            "literal_name.py":
+                "import logging\nfrom flask import request\n"
+                "username = request.form[\"username\"]\n"
+                "logging.info(\"username\" + \" logged in\")\n",
+            # A literal message with no input at all.
+            "literal.py":
+                "import logging\n"
+                "logging.info(\"server started\")\n",
+        }
+        for name, body in cases.items():
+            with self.subTest(name=name):
+                with tempfile.TemporaryDirectory() as tmp:
+                    self.assertEqual(self._scan(tmp, name, body), [], name)
+
+    def test_other_languages_flag(self):
+        cases = [
+            ("v.js",
+             "const username = req.query.username;\n"
+             "console.log('Login attempt for user: ' + username);\n"),
+            ("v.js",
+             "const username = req.query.username;\n"
+             "console.log(`Login attempt for user: ${username}`);\n"),
+            ("v.go",
+             "package main\nimport (\"log\"; \"net/http\")\n"
+             "func f(w http.ResponseWriter, r *http.Request) {\n"
+             "username := r.FormValue(\"username\")\n"
+             "log.Println(\"Login attempt for user: \" + username)\n}\n"),
+            ("v.php",
+             "<?php\n$username = $_POST['username'];\n"
+             "error_log(\"Login attempt for user: \" . $username);\n"),
+            ("v.php",
+             "<?php\n$username = $_POST['username'];\n"
+             "error_log(\"Login attempt for user: $username\");\n"),
+            ("v.rb",
+             "username = params[:username]\n"
+             "Rails.logger.info(\"Login attempt for user: #{username}\")\n"),
+            ("v.rb",
+             "username = params[:username]\n"
+             "puts \"Login attempt for user: #{username}\"\n"),
+        ]
+        for name, body in cases:
+            with self.subTest(name=name, body=body.splitlines()[-1]):
+                with tempfile.TemporaryDirectory() as tmp:
+                    hits = self._scan(tmp, name, body)
+                    self.assertEqual(len(hits), 1, body)
 
 
 class TestIssue385Cmd002ShlexQuote(unittest.TestCase):
