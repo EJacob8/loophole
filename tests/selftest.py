@@ -334,7 +334,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
@@ -453,7 +453,7 @@ PINNED_MATRIX = {
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
     ("EVAL002", "js"), ("EVAL003", "php"), ("EVAL004", "rb"), ("EVAL005", "js"),
-    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
+    ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
     ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
@@ -1432,8 +1432,8 @@ class TestFixtures(unittest.TestCase):
         self.assertTrue(results, "SARIF has no results")
         self.assertTrue(all("ruleId" in r for r in results))
         # every rule carries full metadata, not just the ones that fired
-        self.assertEqual(len(rules), 121, "SARIF should list all 121 rules")
-        self.assertEqual(len({r["id"] for r in rules}), 121,
+        self.assertEqual(len(rules), 122, "SARIF should list all 122 rules")
+        self.assertEqual(len({r["id"] for r in rules}), 122,
                          "SARIF rule IDs must be unique")
         for rule in rules:
             with self.subTest(rule=rule["id"]):
@@ -1476,11 +1476,13 @@ class TestFixtures(unittest.TestCase):
         # **request.form.to_dict(), .update(request.json),
         # .objects.create(**request.POST) and **data lines, and eight
         # PATH001 + one SSRF001 (all high) from #222, plus the two
-        # LOG002 (medium) findings from the issue #572 fixture lines.
-        self.assertEqual(len(lines), 94)
+        # LOG002 (medium) findings from the issue #572 fixture lines,
+        # plus the two LIB001 (high) findings from the issue #723
+        # fixture lines.
+        self.assertEqual(len(lines), 96)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 64)
+        self.assertEqual(len(errors), 66)
         self.assertEqual(len(warnings), 30)
         for line in lines:
             self.assertRegex(
@@ -1514,12 +1516,13 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 64: 49 before either block plus two high findings from the
+        # 66: 49 before either block plus two high findings from the
         # SEC007 block (SEC001 on the api_key assignment, SSRF001 on the
         # tainted-URL line), four high MASS001 findings (issue #364),
-        # and nine high findings from the issue #222 lines (eight
-        # PATH001, one SSRF001).
-        self.assertEqual(len(lines), 64)
+        # nine high findings from the issue #222 lines (eight
+        # PATH001, one SSRF001), and two high LIB001 findings from the
+        # issue #723 lines.
+        self.assertEqual(len(lines), 66)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -1736,7 +1739,7 @@ class TestFixtures(unittest.TestCase):
         rules = sarif["runs"][0]["tool"]["driver"]["rules"]
         self.assertEqual(sarif["runs"][0]["results"], [])
         validate_sarif(sarif, self)
-        self.assertEqual(len(rules), 121)
+        self.assertEqual(len(rules), 122)
         self.assertTrue(all(
             r.get("fullDescription", {}).get("text", "").strip()
             and r.get("help", {}).get("text", "").strip()
@@ -2145,7 +2148,7 @@ class TestFixtures(unittest.TestCase):
             [sys.executable, SCANNER, "scan", "--rules", "."],
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
-        self.assertIn("121 rules total", proc.stdout)
+        self.assertIn("122 rules total", proc.stdout)
         total = re.search(r"\b(\d+) rules total\b", proc.stdout)
         self.assertIsNotNone(total, "--rules output has no rule count")
         with open(os.path.join(ROOT, "action.yml"), encoding="utf-8") as fh:
@@ -2486,8 +2489,8 @@ class TestFixtures(unittest.TestCase):
             capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(proc.returncode, 0)
         ids = sorted(set(re.findall(r"\b[A-Z]+\d{3}\b", proc.stdout)))
-        self.assertEqual(len(ids), 121,
-                         "--rules should list 121 rule IDs")
+        self.assertEqual(len(ids), 122,
+                         "--rules should list 122 rule IDs")
         for rid in ids:
             with self.subTest(rule=rid):
                 proc = subprocess.run(
@@ -15020,6 +15023,52 @@ class TestXxe001Cs(unittest.TestCase):
             "// doc.LoadXml(userXml);\n"
         )
         self.assertEqual(self._scan_cs(clean), [])
+
+
+class TestIssue723Lib001(unittest.TestCase):
+    """ctypes loads a native library and runs its initialisers, so a
+    user-controlled path is arbitrary native code execution; a fixed,
+    literal path is a normal dependency (issue #723)."""
+
+    @staticmethod
+    def _scan_py(code):
+        with tempfile.NamedTemporaryFile(suffix=".py", mode="w",
+                                         delete=False) as tmp:
+            tmp.write(code)
+            path = tmp.name
+        try:
+            _code, findings = scan(path)
+        finally:
+            os.unlink(path)
+        return [f for f in findings if f["rule_id"] == "LIB001"]
+
+    def test_user_controlled_library_paths_flag_high(self):
+        for code in (
+            "import ctypes\nfrom flask import request\n"
+            "ctypes.CDLL(request.args.get('lib'))\n",
+            "import ctypes\npath = input()\n"
+            "ctypes.cdll.LoadLibrary(path)\n",
+            "import ctypes\nuser = input()\n"
+            "ctypes.CDLL(f'/opt/{user}.so')\n",
+            "import ctypes\nname = input()\n"
+            "ctypes.CDLL('/opt/' + name)\n",
+            "from ctypes import CDLL\nCDLL(input())\n",
+        ):
+            hits = self._scan_py(code)
+            self.assertEqual(len(hits), 1,
+                             "expected one LIB001 for:\n" + code)
+            self.assertEqual(hits[0]["severity"], "high")
+            self.assertEqual(hits[0]["cwe"], "CWE-829")
+
+    def test_literal_library_paths_stay_silent(self):
+        for code in (
+            'import ctypes\nctypes.CDLL("libm.so.6")\n',
+            'import ctypes\nctypes.cdll.LoadLibrary("libc.so.6")\n',
+            'from ctypes import CDLL\nCDLL("/usr/lib/libssl.so")\n',
+            'import ctypes\nctypes.CDLL(ctypes.util.find_library("m"))\n',
+        ):
+            self.assertEqual(self._scan_py(code), [],
+                             "expected no LIB001 for:\n" + code)
 
 
 if __name__ == "__main__":
