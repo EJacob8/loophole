@@ -63,6 +63,7 @@ from datetime import datetime, timezone
 import fnmatch
 from functools import lru_cache
 import hashlib
+import hmac
 import html
 import json
 import math
@@ -178,7 +179,10 @@ VERSION = "1.4.0"
 # rescanning.
 # v57: CRY004 now checks Rust files (issue #698), so previously silent
 # hardcoded IVs in cbc::Encryptor / Decryptor construction are now reported.
-CACHE_VERSION = 57
+# v58: cache entries carry a digest over their findings payload and are
+# validated on replay (issue #727), so an entry written before this
+# version has no digest and is a cache miss anyway.
+CACHE_VERSION = 58
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17500,10 +17504,48 @@ def iter_source_files(root, excludes, ignore_patterns=None, stats=None):
             yield p
 
 
-def _finding_from_dict(d):
-    """Rebuild a Finding from its to_dict() form, or None if malformed."""
+def _known_rule_ids(plan):
+    """Every rule id this run can emit: the built-in catalogue plus the
+    custom_rules declared by any config in the plan.
+
+    Replayed cache findings are checked against this set (issue #727):
+    a cache must not be able to report a rule the scanner does not
+    have, and a custom rule must keep working from cache.
+    """
+    ids = {rule[0] for rule in RULES}
+    for _root, config, _pats in plan:
+        if not config:
+            continue
+        for rule in config.get("custom_rules") or ():
+            if isinstance(rule, dict) and isinstance(rule.get("id"), str):
+                ids.add(rule["id"])
+    return ids
+
+
+def _finding_from_dict(d, known_ids=None):
+    """Rebuild a Finding from its to_dict() form, or None if malformed.
+
+    With `known_ids` (the rules of this run) the finding is also checked
+    against the catalogue: a cache entry carrying an unknown rule id is
+    rejected instead of replayed (issue #727).
+    """
     if not isinstance(d, dict):
         return None
+    rule_id = d.get("rule_id")
+    if not isinstance(rule_id, str):
+        return None
+    if known_ids is not None and rule_id not in known_ids:
+        return None
+    severity = d.get("severity")
+    if severity not in SEV_ORDER:
+        return None
+    if not isinstance(d.get("path"), str):
+        return None
+    if not isinstance(d.get("line"), int) or d["line"] < 1:
+        return None
+    for field in ("title", "snippet", "why", "fix"):
+        if not isinstance(d.get(field), str):
+            return None
     try:
         # A stored per-finding CWE override (e.g. COOKIE001 CWE-1004)
         # is restored only if well-formed; anything else falls back
@@ -17530,7 +17572,7 @@ def _finding_from_dict(d):
         call = d.get("call")
         if not isinstance(call, str):
             call = None
-        return Finding(d["rule_id"], d["severity"], d["title"], d["path"],
+        return Finding(rule_id, severity, d["title"], d["path"],
                        d["line"], d["snippet"], d["why"], d["fix"],
                        d.get("taint_flow"), cwe=cwe, trace=trace, call=call)
     except (KeyError, TypeError):
@@ -17595,13 +17637,56 @@ def load_cache(path, config_hash):
     return entries if isinstance(entries, dict) else {}
 
 
+def _cache_entry_digest(findings):
+    """Digest over a cache entry's findings payload (issue #727).
+
+    The cache file is untrusted input: --cache is commonly pointed at a
+    file restored from shared storage or committed to the repository, so
+    a cache written elsewhere can be edited between two runs. Replaying
+    its findings verbatim let such an edit hide a real finding (empty
+    the list) or invent one (rewrite the rule id). The digest turns an
+    edited payload into a cache miss, i.e. a full rescan.
+
+    Set LOOPHALT_CACHE_KEY to key the digest with a secret the cache
+    file does not carry: anyone who can read the cache can then no
+    longer recompute a valid digest for a payload they forged.
+    """
+    secret = os.environ.get("LOOPHALT_CACHE_KEY", "")
+    blob = json.dumps(findings, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(
+        (secret + "\0" + blob).encode("utf-8")).hexdigest()
+
+
+def _cache_entry_digest_ok(entry):
+    """True when the entry's findings still match its own digest."""
+    digest = entry.get("digest")
+    findings = entry.get("findings")
+    if not isinstance(digest, str) or not isinstance(findings, list):
+        return False
+    return hmac.compare_digest(digest, _cache_entry_digest(findings))
+
+
 def save_cache(path, entries, config_hash):
     """Write the cache atomically (temp file + rename in the same
     directory). A cache that cannot be written is a warning, never a
-    failed scan."""
+    failed scan.
+
+    Every entry is signed on the way out, so reading it back can tell a
+    payload this scanner wrote from one edited afterwards (issue #727).
+    """
+    signed = {}
+    for file_path, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        findings = entry.get("findings")
+        if not isinstance(findings, list):
+            continue
+        entry = dict(entry)
+        entry["digest"] = _cache_entry_digest(findings)
+        signed[file_path] = entry
     data = {"tool": "loophalt", "version": VERSION,
             "cache_version": CACHE_VERSION,
-            "config": config_hash, "entries": entries}
+            "config": config_hash, "entries": signed}
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -17770,6 +17855,7 @@ def _scan_roots(plan, excludes, cache_path=None, stats=None,
                 [[os.path.abspath(root), cfg]
                  for root, cfg, _pats in plan])
         cache = load_cache(cache_path, config_hash)
+    known_ids = _known_rule_ids(plan)
     kept = {}  # entries for files seen on this run only (prunes deletions)
     # resolved path -> config fingerprints it was scanned under by
     # earlier roots; a later root with the same config reuses those
@@ -17804,8 +17890,9 @@ def _scan_roots(plan, excludes, cache_path=None, stats=None,
             entry = cache.get(path) if key is not None else None
             if (isinstance(entry, dict) and entry.get("key") == key
                     and entry.get("cfg", eff) == eff
-                    and isinstance(entry.get("findings"), list)):
-                restored = [_finding_from_dict(d)
+                    and isinstance(entry.get("findings"), list)
+                    and _cache_entry_digest_ok(entry)):
+                restored = [_finding_from_dict(d, known_ids)
                             for d in entry["findings"]]
                 if all(f is not None for f in restored):
                     findings.extend(restored)
@@ -17836,8 +17923,8 @@ def _scan_roots(plan, excludes, cache_path=None, stats=None,
         for (path, _config, eff, key), (dicts, errors) in zip(
                 todo, parallel):
             _rule_errors.extend(errors)
-            fresh = [f for f in (_finding_from_dict(d) for d in dicts)
-                     if f is not None]
+            fresh = [f for f in (_finding_from_dict(d, known_ids)
+                                 for d in dicts) if f is not None]
             findings.extend(fresh)
             if cache_path and key is not None:
                 kept[path] = {"key": key, "cfg": eff, "findings": dicts}

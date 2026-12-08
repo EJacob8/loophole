@@ -10972,17 +10972,20 @@ class TestCache(unittest.TestCase):
         CRY004 was ported to C# (issue #697), and to 55 when
         SSTI001 was ported to Rust (issue #706), and to 56 when
         MASS001 was ported to Go (issue #714), and to 57 when
-        CRY004 was ported to Rust (issue #698); the version-3
+        CRY004 was ported to Rust (issue #698), and to 58 when replayed
+        cache entries started being validated (issue #727); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 57,
-                         "CACHE_VERSION must be 57 after the CRY004 Rust "
-                         "port (issue #698) landed on top of the MASS001 Go "
-                         "port (issue #714) landed on top of the SSTI001 Rust "
-                         "port (issue #706) landed on top of the CRY004 C# "
-                         "port (issue #697) landed on top of the TLS002 C# "
-                         "port (issue #701) landed on top of the LOG001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 58,
+                         "CACHE_VERSION must be 58 after cache-entry "
+                         "validation (issue #727) landed on top of the "
+                         "CRY004 Rust port (issue #698) landed on top of the "
+                         "MASS001 Go port (issue #714) landed on top of the "
+                         "SSTI001 Rust port (issue #706) landed on top of the "
+                         "CRY004 C# port (issue #697) landed on top of the "
+                         "TLS002 C# port (issue #701) landed on top of the "
+                         "LOG001 C# port "
                          "(issue #590) landed on top of the CRY007 Rust "
                          "port (issue #699) landed on top of the BIND001 C# "
                          "port (issue #695) landed on top of the TIMEOUT001 Rust "
@@ -15051,6 +15054,116 @@ class TestXxe001Cs(unittest.TestCase):
             "// doc.LoadXml(userXml);\n"
         )
         self.assertEqual(self._scan_cs(clean), [])
+class TestIssue727CacheIntegrity(unittest.TestCase):
+    """The --cache file is untrusted input: a cache restored from shared
+    storage or committed to a repository can be edited between two runs,
+    and replaying the edits verbatim let a cache hide a real finding or
+    invent a rule that does not exist (issue #727)."""
+
+    SOURCE = ("import os, sys\n"
+              "user = sys.argv[1]\n"
+              "os.system(user)\n")
+
+    def _write_source(self, root):
+        path = os.path.join(root, "a.py")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(self.SOURCE)
+
+    def _warm(self, root):
+        """Cold scan that writes the cache, plus the path to it."""
+        cache = os.path.join(root, "cache.json")
+        _code, cold = scan_json(root, "--cache", cache)
+        self.assertEqual(cold["summary"]["cached"], 0)
+        self.assertIn("CMD002", rule_ids(cold["findings"]))
+        return cache, cold
+
+    @staticmethod
+    def _mutate(cache, mutate):
+        with open(cache, encoding="utf-8") as fh:
+            stored = json.load(fh)
+        for entry in stored["entries"].values():
+            mutate(entry)
+        with open(cache, "w", encoding="utf-8") as fh:
+            json.dump(stored, fh)
+
+    def test_untouched_cache_still_replays(self):
+        """The integrity check must not cost a legitimate cache its hit."""
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, cold = self._warm(d)
+            _code, warm = scan_json(d, "--cache", cache)
+            self.assertEqual(warm["summary"]["cached"], 1,
+                             "a cache this scanner wrote must still replay")
+            self.assertEqual(warm["findings"], cold["findings"])
+
+    def test_suppressed_finding_is_rescanned(self):
+        """Emptying an entry's findings must not hide the finding."""
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+            self._mutate(cache, lambda entry: entry.__setitem__(
+                "findings", []))
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertEqual(data["summary"]["cached"], 0,
+                             "an edited entry must be a cache miss")
+            self.assertIn("CMD002", rule_ids(data["findings"]),
+                          "a tampered cache must not hide the finding")
+
+    def test_injected_rule_is_never_reported(self):
+        """Rewriting a cached rule id must not reach the report."""
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+
+            def inject(entry):
+                entry["findings"][0]["rule_id"] = "FAKE001"
+
+            self._mutate(cache, inject)
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertEqual(data["summary"]["cached"], 0)
+            self.assertNotIn("FAKE001", rule_ids(data["findings"]),
+                             "a non-existent rule must never be reported")
+            self.assertIn("CMD002", rule_ids(data["findings"]))
+
+    def test_injected_rule_with_recomputed_digest_is_rejected(self):
+        """Even a cache that signs its forged payload is rejected: an
+        unknown rule id is not replayable whatever its digest says."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+
+            def inject(entry):
+                entry["findings"][0]["rule_id"] = "FAKE001"
+                entry["digest"] = loophalt._cache_entry_digest(
+                    entry["findings"])
+
+            self._mutate(cache, inject)
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertNotIn("FAKE001", rule_ids(data["findings"]))
+            self.assertIn("CMD002", rule_ids(data["findings"]))
+
+    def test_unknown_severity_is_rejected(self):
+        """A severity outside the catalogue would break report sorting;
+        it is validated instead of trusted."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        with tempfile.TemporaryDirectory() as d:
+            self._write_source(d)
+            cache, _cold = self._warm(d)
+
+            def downgrade(entry):
+                entry["findings"][0]["severity"] = "bogus"
+                entry["digest"] = loophalt._cache_entry_digest(
+                    entry["findings"])
+
+            self._mutate(cache, downgrade)
+            _code, data = scan_json(d, "--cache", cache)
+            self.assertEqual([f["severity"] for f in data["findings"]],
+                             ["critical"])
 
 
 class TestIssue723Lib001(unittest.TestCase):
