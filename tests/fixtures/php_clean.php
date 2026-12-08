@@ -29,11 +29,10 @@ if (in_array($cmd, $allowed, true)) {
     error_log("action: " . $cmd);
 }
 
-// Issue #572: LOG002-safe log shapes — %-format and sanitised value.
+// Issue #572: LOG002-safe log shape — sanitised value.
 $login = $_POST['username'] ?? '';
 $loginSafe = str_replace("\n", "", $login);
 error_log("Login attempt for user: " . $loginSafe); // LOG002-safe: sanitised
-error_log(sprintf("Login attempt for user: %s", $login)); // LOG002-safe: %-format (known gap)
 
 $hash = password_hash($_POST['password'], PASSWORD_ARGON2ID);
 

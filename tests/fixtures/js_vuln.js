@@ -6,6 +6,7 @@ const vm = require('vm');
 
 const API_KEY = "sk-live-9f2k4m7q8w3e5r6t7y2u9i4o6p1"; // SEC001
 const password = "s3cr3t-p@ssw0rd-2024"; // SEC002
+const sessionToken = "xK9mQ2vZ8wLp4RtY7uI3oP6sA1dF5gH0jK9mN3bV6cX8z"; // SEC005 (issue #729)
 const app = express();
 
 app.get('/search', (req, res) => {
@@ -110,6 +111,12 @@ function debugLogin(password) {
 const loginName = req.query.username; // tainted
 console.log('Login attempt for user: ' + loginName); // LOG002 (concatenation)
 console.log(`Login attempt for user: ${loginName}`); // LOG002 (template literal)
+
+function logUserInput(req) {
+  const username = req.query.username;
+  console.log('Login attempt for user: ' + username); // LOG002
+  console.log(`Login attempt for user: ${username}`); // LOG002
+}
 
 const AdmZip = require('adm-zip');
 new AdmZip('up.zip').extractAllTo('/tmp/out', true); // ZIP001
@@ -230,6 +237,12 @@ function loadPrefs() {
   } catch (e) {} // EXC001 (empty catch)
 }
 fetch("/api/sync").catch(() => {}); // EXC001 (empty .catch handler)
+
+// --- Issue #302: fetch/axios calls with no timeout (TIMEOUT001) ---
+const axios = require('axios');
+fetch("/api/data"); // TIMEOUT001: no timeout signal
+axios.get("/api/data"); // TIMEOUT001: no timeout in config
+axios.post("/api/data", { item: 1 }); // TIMEOUT001: no timeout in config
 
 // --- Issue #168: secret fixtures (JS) ---
 const pem = '-----BEGIN PRIVATE KEY-----'; // SEC003

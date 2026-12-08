@@ -307,3 +307,19 @@ class Admin::UsersController < ApplicationController
     render json: @users
   end
 end
+
+# --- Issue #721: File.open, URI.open, and plain filenames stay silent (CMD008-safe) ---
+File.open("|not_a_shell_pipe", "r")
+URI.open("|not_a_shell_pipe")
+open("reports/summary.txt", "r")
+Kernel.open("reports/summary.txt", "r")
+# Constant-time comparison stays clean (CMP001), as does == on non-secrets.
+if ActiveSupport::SecurityUtils.secure_compare(token, params[:token])
+  render json: { ok: true }
+end
+if Rack::Utils.secure_compare(api_key, request.headers['X-Api-Key'])
+  render json: { ok: true }
+end
+if count == limit # safe: non-secret comparison
+  puts "done"
+end

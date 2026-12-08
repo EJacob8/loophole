@@ -246,6 +246,11 @@ puts "api_key=#{api_key}" # LOG001 (puts)
 log_name = params[:username] # tainted
 Rails.logger.info("Login attempt for user: #{log_name}") # LOG002 (interpolation)
 Rails.logger.info("Login attempt for user: " + log_name) # LOG002 (concatenation)
+
+# Tainted input interpolated into a log message (LOG002).
+username = params[:username] # tainted
+Rails.logger.info("Login attempt for user: #{username}") # LOG002
+puts "Login attempt for user: #{username}" # LOG002
 # Zip Slip: rubyzip extracts member names verbatim (ZIP001).
 require 'zip'
 Zip::File.open('uploads/archive.zip') do |zip|
@@ -407,4 +412,17 @@ class Admin::UsersController < ApplicationController
     @user = User.find(params[:id])
     render json: @user
   end
+end
+
+# --- Issue #721: Ruby Kernel#open / bare open() with leading '|' pipe (CMD008) ---
+open("|ls -la") # CMD008 (bare open with pipe)
+open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
+Kernel.open("|whoami") # CMD008 (Kernel.open with pipe)
+Kernel.open("|grep " + params[:q]) # CMD008 (concatenated pipe)
+# Secrets compared with == leak timing info (CMP001).
+if token == params[:token] # CMP001 (secret compared with ==)
+  render json: { ok: true }
+end
+if api_key == request.headers['X-Api-Key'] # CMP001 (secret compared with ==)
+  render json: { ok: true }
 end
