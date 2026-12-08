@@ -77,6 +77,12 @@ public class Clean
         // LOG001 clean (issue #590): non-sensitive values stay silent
         _logger.LogInformation("User {User} logged in", username);
         Log.Information("Request completed in {Elapsed} ms", elapsed);
+        // LOG002 clean (issue #703): structured template parameter,
+        // newline-stripped value and a bare variable stay silent
+        var logName = Request.Query["username"];
+        _logger.LogInformation("User login: {Username}", logName);
+        _logger.LogInformation("User login: " + logName.Replace("\n", "").Replace("\r", ""));
+        _logger.LogInformation(logName);
 
         // LDAP001 clean (issue #569): a static filter stays silent
         using var searcher = new DirectorySearcher(entry);
