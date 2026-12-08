@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -463,7 +463,7 @@ PINNED_MATRIX = {
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
     ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
-    ("LOG002", "py"), ("LOG002", "rb"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
+    ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
     ("PATH001", "go"), ("PATH001", "js"), ("PATH001", "php"), ("PATH001", "py"), ("PATH001", "rb"),
     ("PATH001", "rs"), ("PATH002", "go"), ("PATH002", "js"), ("PATH002", "php"),
@@ -10650,6 +10650,39 @@ class TestLog002(unittest.TestCase):
             ".rb")
         self.assertEqual(got, [])
 
+    def test_cs_interp_concat_and_serilog_fire(self):
+        got = self._log_findings(
+            "public class LoginController {\n"
+            "  public void Login() {\n"
+            "    var username = Request.Query[\"username\"];\n"
+            "    _logger.LogInformation($\"User login: {username}\");\n"
+            "    _logger.LogWarning(\"User login: \" + username);\n"
+            "    Log.Information($\"Login failed for {username}\");\n"
+            "  }\n"
+            "}\n",
+            ".cs")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Log injection via unsanitised user input", 4),
+                          ("Log injection via unsanitised user input", 5),
+                          ("Log injection via unsanitised user input", 6)])
+        self.assertEqual(got[0]["severity"], "medium")
+        self.assertEqual(got[0]["cwe"], "CWE-117")
+
+    def test_cs_structured_sanitised_and_bare_stay_silent(self):
+        got = self._log_findings(
+            "public class LoginController {\n"
+            "  public void Login() {\n"
+            "    var username = Request.Query[\"username\"];\n"
+            "    _logger.LogInformation(\"User login: {Username}\","
+            " username);\n"
+            "    _logger.LogInformation(\"User login: \" + "
+            "username.Replace(\"\\n\", \"\"));\n"
+            "    _logger.LogInformation(username);\n"
+            "  }\n"
+            "}\n",
+            ".cs")
+        self.assertEqual(got, [])
+
 
 class TestPrecommit(unittest.TestCase):
     """pre-commit hook (issue #53): the hooks file parses, the hook
@@ -10975,13 +11008,15 @@ class TestCache(unittest.TestCase):
         MASS001 was ported to Go (issue #714), and to 57 when
         CRY004 was ported to Rust (issue #698), and to 58 when replayed
         cache entries started being validated (issue #727), and to 59 when
-        CLEAR001 was ported to C# (issue #785), and to 60 when
-        SSH001 was ported to Rust (issue #784); the version-3
+        CLEAR001 was ported to C# (issue #785), to 60 when
+        SSH001 was ported to Rust (issue #784), and to 61 when
+        LOG002 was ported to C# (issue #703); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 60,
-                         "CACHE_VERSION must be 60 after the SSH001 Rust "
+        self.assertEqual(loophalt.CACHE_VERSION, 61,
+                         "CACHE_VERSION must be 61 after the LOG002 C# "
+                         "port (issue #703) landed on top of the SSH001 Rust "
                          "port (issue #784) landed on top of the CLEAR001 "
                          "C# port (issue #785) landed on top of cache-entry "
                          "validation (issue #727) landed on top of the "
