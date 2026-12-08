@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001"},
+                   "SSTI001", "SSH001", "LDAP001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -461,7 +461,7 @@ PINNED_MATRIX = {
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
     ("KUB004", "yaml"), ("LDAP001", "js"), ("LDAP001", "php"), ("LDAP001", "py"),
-    ("LDAP001", "rb"), ("LDAP001", "cs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
+    ("LDAP001", "rb"), ("LDAP001", "cs"), ("LDAP001", "rs"), ("LOG001", "go"), ("LOG001", "js"), ("LOG001", "php"),
     ("LOG001", "py"), ("LOG001", "rb"), ("LOG001", "cs"), ("LOG002", "go"), ("LOG002", "js"), ("LOG002", "php"),
     ("LOG002", "py"), ("LOG002", "rb"), ("LOG002", "cs"), ("LS001", "js"), ("MASS001", "go"), ("MASS001", "py"), ("MASS001", "rb"), ("MSG001", "js"),
     ("NOSQL001", "cs"), ("NOSQL001", "go"), ("NOSQL001", "js"), ("NOSQL001", "php"), ("NOSQL001", "py"),
@@ -10275,6 +10275,129 @@ class TestLdapCs(unittest.TestCase):
         ldap_lines = {f["line"] for f in findings
                       if f["rule_id"] == "LDAP001"}
         with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// LDAP001" in line
+        }
+        self.assertEqual(
+            ldap_lines, expected_lines,
+            "LDAP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - ldap_lines)}, "
+            f"extra {sorted(ldap_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "LDAP001"}, {"high"})
+
+
+class TestLdapRs(unittest.TestCase):
+    """LDAP001 on Rust (issue #707): ldap3 .search / .search_ext with a
+    filter built from user input."""
+
+    def _ldap_ids(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.rs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return rule_ids(findings)
+
+    def _ldap_findings(self, source):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "app.rs")
+            with open(path, "w") as fh:
+                fh.write(source)
+            _, findings = scan(path)
+        return [f for f in findings if f["rule_id"] == "LDAP001"]
+
+    _IMPORTS = "use ldap3::{LdapConn, Scope};\n"
+
+    def test_issue_fixture_flagged_with_taint(self):
+        # The issue's exact fixture: format! of a tainted username into
+        # the filter (multi-line call) fires LDAP001 (high) with a
+        # taint note. The finding lands on the `.search(` line.
+        got = self._ldap_findings(
+            self._IMPORTS +
+            "async fn lookup(conn: &mut LdapConn) {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            "    let (rs, _res) = conn.search(&base, Scope::Subtree,\n"
+            "        &format!(\"(uid={})\", username), vec![\"cn\"]).await?;\n"
+            "}\n")
+        self.assertEqual(len(got), 1,
+                         f"expected exactly one LDAP001 (got {got})")
+        self.assertEqual(got[0]["severity"], "high")
+        self.assertEqual(got[0]["line"], 4)
+        self.assertIn("username", got[0].get("taint_flow") or "",
+                      f"expected a taint note naming username (got {got[0]})")
+
+    def test_search_ext_and_concat_flagged(self):
+        # search_ext with the filter held in a format!-built variable,
+        # and a direct concatenation, both fire.
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "async fn lookup(conn: &mut LdapConn) {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            "    let filter = format!(\"(uid={})\", username);\n"
+            "    let (_rs, _res) = conn.search_ext(&base, Scope::Subtree,\n"
+            "        &filter, vec![\"cn\"]).await?;\n"
+            "}\n")
+        self.assertIn("LDAP001", got)
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "async fn lookup(conn: &mut LdapConn, username: &str) {\n"
+            "    let (_rs, _res) = conn.search(&base, Scope::Subtree,\n"
+            "        &(\"(uid=\".to_owned() + username + \")\"),\n"
+            "        vec![\"cn\"]).await?;\n"
+            "}\n")
+        self.assertIn("LDAP001", got)
+
+    def test_static_filter_silent(self):
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "async fn lookup(conn: &mut LdapConn) {\n"
+            "    let (_rs, _res) = conn.search(&base, Scope::Subtree,\n"
+            "        \"(objectClass=user)\", vec![\"cn\"]).await?;\n"
+            "}\n")
+        self.assertNotIn("LDAP001", got)
+        # A static filter held in a variable stays silent too.
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "async fn lookup(conn: &mut LdapConn) {\n"
+            "    let filter = \"(objectClass=user)\";\n"
+            "    let (_rs, _res) = conn.search_ext(&base, Scope::Subtree,\n"
+            "        &filter, vec![\"cn\"]).await?;\n"
+            "}\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_no_ldap3_silent(self):
+        # A .search( call in a file with no ldap3 usage is not an LDAP
+        # sink — .search exists on other types too.
+        got = self._ldap_ids(
+            "async fn lookup(db: &mut Db) {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            "    let (_rs, _res) = db.search(&base, Scope::Subtree,\n"
+            "        &format!(\"(uid={})\", username), vec![\"cn\"]).await?;\n"
+            "}\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_sink_in_comment_or_string_silent(self):
+        got = self._ldap_ids(
+            self._IMPORTS +
+            "async fn lookup(conn: &mut LdapConn) {\n"
+            "    let username = std::env::args().nth(1).unwrap();\n"
+            "    // let (_rs, _res) = conn.search(&base, Scope::Subtree, &format!(\"(uid={})\", username), vec![\"cn\"]).await?;\n"
+            "    let note = \"conn.search(&base, Scope::Subtree, &format!(\\\"(uid={})\\\", username), vec![\\\"cn\\\"])\";\n"
+            "}\n")
+        self.assertNotIn("LDAP001", got)
+
+    def test_rs_ldap001_fixture_lines(self):
+        """Issue #707: every LDAP001-marked line in rs_vuln.rs fires
+        LDAP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        ldap_lines = {f["line"] for f in findings
+                      if f["rule_id"] == "LDAP001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"),
                   encoding="utf-8") as fh:
             lines = fh.readlines()
         expected_lines = {
