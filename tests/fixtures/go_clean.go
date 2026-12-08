@@ -24,7 +24,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"plugin"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -446,4 +448,67 @@ func loadFixedPlugin() {
 		return
 	}
 	_ = p
+}
+
+// --- Issue #716: DISP001 Go port — literal and allowlisted names stay silent ---
+type dispSvcClean struct{}
+
+func (dispSvcClean) Save()   {}
+func (dispSvcClean) Delete() {}
+
+func dispLiteral(w http.ResponseWriter, r *http.Request) {
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName("Save").Call(nil)
+}
+
+func dispMapGuard(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	allowed := map[string]bool{"Save": true, "Delete": true}
+	if !allowed[action] {
+		return
+	}
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName(action).Call(nil)
+}
+
+func dispPositiveGuard(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	allowed := []string{"Save", "Delete"}
+	v := reflect.ValueOf(dispSvcClean{})
+	if slices.Contains(allowed, action) {
+		v.MethodByName(action).Call(nil)
+	}
+}
+
+func dispSwitchGuard(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	switch action {
+	case "Save", "Delete":
+	default:
+		return
+	}
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName(action).Call(nil)
+}
+
+func dispSwitchCase(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	v := reflect.ValueOf(dispSvcClean{})
+	switch action {
+	case "Save":
+		v.MethodByName(action).Call(nil)
+	default:
+		return
+	}
+}
+
+func dispMapLookup(w http.ResponseWriter, r *http.Request) {
+	action := r.FormValue("action")
+	methods := map[string]string{"save": "Save", "delete": "Delete"}
+	name, ok := methods[action]
+	if !ok {
+		return
+	}
+	v := reflect.ValueOf(dispSvcClean{})
+	v.MethodByName(name).Call(nil)
 }

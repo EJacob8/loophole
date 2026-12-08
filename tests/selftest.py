@@ -345,7 +345,7 @@ EXPECTED = {
                    "SSRF001", "PATH001", "PATH002",
                    "CRY001", "CRY002", "SEC003", "SEC004", "REDIR001", "EVAL001", "JWT001",
                    "DBG001", "PPROF001", "REDOS002", "CSRF001", "CRY006", "DOS001", "TMO001",
-                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001"},
+                   "ZIP001", "NOSQL001", "CLEAR001", "EXC001", "CRY007", "MASS001", "PLG001", "DISP001"},
     "go_bare_listen.go": {"HDR001", "SEC002", "TMO001"},
     "php_vuln.php": {"CRY007", "SEC006", "SEC001", "SEC002", "SEC005", "SQLI004", "XSS004", "CMD004", "EVAL001", "EVAL003", "EVAL009",
                      "CRY001", "CRY002", "SSRF001", "TLS001", "PATH001",
@@ -448,7 +448,7 @@ PINNED_MATRIX = {
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
     ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
-    ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
+    ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
@@ -7609,6 +7609,86 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_disp001_go_dynamic_dispatch(self):
+        """DISP001 (issue #716): reflect MethodByName with a tainted
+        method name fires — tainted variable, direct source,
+        concatenation, Sprintf build, multi-line call; literal names,
+        allowlisted names (map exit guard, enclosing positive guard,
+        switch with exiting default, literal switch case, comma-ok
+        lookup into a literal-valued map), string mentions and
+        comments stay silent. A sink inside the rejection branch, a
+        guard after the sink, and a reassignment after the guard
+        still fire."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "package p\n"                                        # 1
+            "import \"reflect\"\n"                               # 2
+            "var allowed = map[string]bool{\"Save\": true}\n"    # 3
+            "var methods = map[string]string{\"save\": \"Save\"}\n"  # 4
+            "func h(r *http.Request) {\n"                        # 5
+            "action := r.FormValue(\"action\")\n"                # 6
+            "v := reflect.ValueOf(svc{})\n"                      # 7
+            "v.MethodByName(action).Call(nil)\n"                 # 8 DISP001
+            "v.MethodByName(\"Save\").Call(nil)\n"               # 9 silent
+            "v.MethodByName(r.FormValue(\"op\")).Call(nil)\n"    # 10 DISP001
+            "v.MethodByName(\"Do\" + action).Call(nil)\n"        # 11 DISP001
+            "name := fmt.Sprintf(\"Run%s\", action)\n"           # 12
+            "v.MethodByName(name).Call(nil)\n"                   # 13 DISP001
+            "v.MethodByName(\n"                                  # 14 DISP001
+            "action).Call(nil)\n"                                # 15
+            "if !allowed[action] {\n"                            # 16
+            "return\n"                                           # 17
+            "}\n"                                                # 18
+            "v.MethodByName(action).Call(nil)\n"                 # 19 silent
+            "action = r.FormValue(\"b\")\n"                      # 20
+            "v.MethodByName(action).Call(nil)\n"                 # 21 DISP001
+            "if allowed[action] {\n"                             # 22
+            "v.MethodByName(action).Call(nil)\n"                 # 23 silent
+            "}\n"                                                # 24
+            "switch action {\n"                                  # 25
+            "case \"Save\":\n"                                   # 26
+            "v.MethodByName(action).Call(nil)\n"                 # 27 silent
+            "default:\n"                                         # 28
+            "v.MethodByName(action).Call(nil)\n"                 # 29 DISP001
+            "}\n"                                                # 30
+            "if !allowed[action] {\n"                            # 31
+            "v.MethodByName(action).Call(nil)\n"                 # 32 DISP001
+            "return\n"                                           # 33
+            "}\n"                                                # 34
+            "mname, ok := methods[action]\n"                     # 35
+            "if !ok {\n"                                         # 36
+            "return\n"                                           # 37
+            "}\n"                                                # 38
+            "v.MethodByName(mname).Call(nil)\n"                  # 39 silent
+            "// v.MethodByName(action).Call(nil)\n"              # 40 silent
+            "s := \"v.MethodByName(action)\"\n"                  # 41 silent
+            "_ = s\n"                                            # 42
+            "}\n"                                                # 43
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".go", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (8, 10, 11, 13, 14, 21, 29, 32):
+                self.assertIn(("DISP001", ln), by_key,
+                              f"DISP001 line {ln} missing")
+                self.assertEqual(by_key[("DISP001", ln)].severity, "high")
+            self.assertIn("action", by_key[("DISP001", 8)].taint)
+            self.assertIn("FormValue", by_key[("DISP001", 10)].taint)
+            for ln in (9, 19, 23, 27, 39, 40, 41):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            # only DISP001 flags on the tainted dispatch line
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 8],
+                ["DISP001"])
+        finally:
+            os.unlink(path)
+
     def test_assert001_php(self):
         """ASSERT001 (issue #363): PHP assert() guarding auth / request
         data fires; a real if/throw check, internal-invariant asserts,
@@ -11488,13 +11568,15 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Python (issue #359), and to 66 when
         AUTH001 was ported to Rust (issue #775), and to 67 when
         CMD003 learned literal-assigned command
-        variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474); the version-3
+        variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474), and to 69 when
+        DISP001 was ported to Go (issue #716); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 68,
-                         "CACHE_VERSION must be 68 after the ZIP001 C# port "
-                         "(issue #474) landed on top of the CMD003 "
+        self.assertEqual(loophalt.CACHE_VERSION, 69,
+                         "CACHE_VERSION must be 69 after the "
+                         "DISP001 Go port (issue #716) landed on top of the "
+                         "ZIP001 C# port (issue #474) landed on top of the CMD003 "
                          "literal-assigned command variables fix (issue #391) "
                          "landed on top of the AUTH001 Rust port (issue #775) "
                          "landed on top of the DISP001 Python port (issue #359) "

@@ -210,7 +210,10 @@ VERSION = "1.4.0"
 # v68: ZIP001 now checks C# files (issue #474), so previously silent
 # ZipFile.ExtractToDirectory / ZipArchiveEntry.ExtractToFile calls are
 # now reported and caches need rescanning.
-CACHE_VERSION = 68
+# v69: DISP001 now checks Go files (issue #716), so a previously silent
+# reflect MethodByName dispatch on user input is now reported and
+# caches need rescanning.
+CACHE_VERSION = 69
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7401,7 +7404,7 @@ def rule_EVAL004(ctx):
 # DISP001 — dynamic dispatch on user-controlled input: Ruby send /
 # public_send / __send__ / constantize, PHP call_user_func and variable
 # method calls / variables, Python getattr / setattr / __getattribute__ /
-# __setattr__ / operator.attrgetter
+# __setattr__ / operator.attrgetter, Go reflect MethodByName
 # ---------------------------------------------------------------------------
 
 def _rb_allowlist_hit(code, name):
@@ -7462,14 +7465,287 @@ def _disp_flow(ctx, expr, lineno):
     return ctx.flow(expr, lineno)
 
 
+# Go allowlist shapes for DISP001 (issue #716). As with the _GO_ALLOW_*
+# patterns, each regex captures generic identifiers and the code
+# compares them in Python, so this module does not trip its own
+# REDOS002 rule on interpolated patterns.
+_GO_DISP_POS_MAP_RE = re.compile(
+    r"\bif\b[^{;]*?(?<![!\w])(\w+)\s*\[\s*(\w+)\s*\]\s*\{")
+_GO_DISP_COMMA_OK_RE = re.compile(
+    r"(\w+)\s*,\s*ok\s*:?=\s*(\w+)\s*\[\s*(\w+)\s*\]\s*;\s*(!?ok)\b")
+_GO_DISP_POS_CONTAINS_RE = re.compile(
+    r"\bif\b[^{;]*?slices\.Contains\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*\{")
+_GO_DISP_SWITCH_RE = re.compile(r"^\s*switch\s+(?:[^;{]*;\s*)?(\w+)\s*\{")
+_GO_DISP_LOOKUP_RE = re.compile(
+    r"(?<![\w.])(\w+)\s*(?:,\s*\w+\s*)?:?=\s*(\w+)\s*\[")
+
+
+def _go_disp_block_end(lines, start, open_col):
+    """(end_line, end_col, exits) for the { ... } block opening at
+    lines[start][open_col] in stripped space — _go_block_end_and_exits
+    plus the column of the matching `}`, so a sink on the block's
+    closing line can be placed inside or after the block."""
+    depth = 0
+    exits = False
+    started = False
+    for j in range(start, len(lines)):
+        code = _strip_go_strings(_code_line(lines[j], "go"))
+        k = open_col if j == start else 0
+        while k < len(code):
+            ch = code[k]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return j, k, exits
+            elif started and depth == 1 and _GO_EXIT_RE.match(code, k):
+                exits = True
+            k += 1
+    return len(lines) - 1, 0, exits
+
+
+def _go_disp_switch_case_ok(ctx, j, brace, sink_idx, sink_col):
+    """True if the switch clause governing the sink is a `case`
+    listing only string literals. A sink in `default:`, in a case
+    with a non-literal expression, or before any case is not
+    constrained by the switch."""
+    depth = 0
+    clause = None
+    for jj in range(j, sink_idx + 1):
+        code = _strip_go_strings(_code_line(ctx.lines[jj], "go"))
+        k = brace if jj == j else 0
+        limit = sink_col if jj == sink_idx else len(code)
+        while k < limit:
+            ch = code[k]
+            if ch == "{":
+                depth += 1
+                k += 1
+                continue
+            if ch == "}":
+                depth -= 1
+                k += 1
+                continue
+            if depth == 1:
+                m = _GO_CASE_RE.match(code, k)
+                if m:
+                    colon = code.find(":", m.end())
+                    if colon < 0:
+                        clause = "other"
+                        k = limit
+                        continue
+                    rest = code[m.end():colon].replace(
+                        '""', "").replace(",", "").strip()
+                    clause = "literal" if not rest else "other"
+                    k = colon + 1
+                    continue
+                m = _GO_DEFAULT_RE.match(code, k)
+                if m:
+                    clause = "default"
+                    k += len(m.group(0))
+                    continue
+            k += 1
+    return clause == "literal"
+
+
+def _go_disp_map_literal_valued(ctx, start, upto, collection):
+    """True if `collection` is a map[string]string literal whose keys
+    and values are all string literals, with no non-literal entry
+    assignment or wholesale reassignment before line `upto` — a name
+    read from it can then only be one of the listed literals."""
+    defined = False
+    j = start
+    while j < upto:
+        code = _strip_go_strings(_code_line(ctx.lines[j], "go"))
+        m = re.search(r"(?<![\w.])" + re.escape(collection) +
+                      r"\s*:?=\s*map\[string\]string\s*\{", code)
+        if m:
+            # Collect the literal body up to its matching `}`.
+            depth = 1
+            body = []
+            k = m.end()
+            jj = j
+            while jj < upto and depth > 0:
+                seg = code[k:] if jj == j else _strip_go_strings(
+                    _code_line(ctx.lines[jj], "go"))
+                for ch in seg:
+                    if ch == "{":
+                        depth += 1
+                    elif ch == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    body.append(ch)
+                jj += 1
+                k = 0
+            rest = "".join(body).replace('""', "").replace(
+                ",", "").replace(":", "").strip()
+            if rest:
+                return False
+            defined = True
+            j = jj
+            continue
+        # Entry assignment: the stored value must itself be a literal.
+        m = re.search(r"(?<![\w.])" + re.escape(collection) +
+                      r"\s*\[[^\]]*\]\s*=(?!=)\s*(.+)$", code)
+        if m:
+            if m.group(1).strip().rstrip(";").strip() != '""':
+                return False
+            j += 1
+            continue
+        # Wholesale reassignment from anything but a literal map.
+        if re.search(r"(?<![\w.])" + re.escape(collection) +
+                     r"\s*:?=(?!=)", code):
+            return False
+        j += 1
+    return defined
+
+
+def _go_disp_allowlisted(ctx, var, lineno, sink_col):
+    """True if `var` was checked against an allowlist before the
+    MethodByName sink at lineno (issue #716).
+
+    Recognised validations, all in the sink's own function and all
+    voided by a reassignment of `var` between the check and the sink:
+    - exit guards: `if !allowed[var] { return }`, the comma-ok
+      `if _, ok := allowed[var]; !ok { return }` (including the
+      value-variable form `name, ok := allowed[key]` when the sink
+      dispatches `name`), and `if !slices.Contains(allowed, var)`;
+    - enclosing positive guards: the sink inside
+      `if allowed[var] { ... }`, `if _, ok := allowed[var]; ok`,
+      or `if slices.Contains(allowed, var) { ... }`;
+    - a switch over `var` whose default exits (sink after the
+      switch) or whose governing case lists only string literals
+      (sink inside the case);
+    - `var` read from a map[string]string literal with only literal
+      values, so it can only be one of the listed names.
+    A sink inside a rejection branch, a guard after the sink, an
+    `||` conjunct on a positive guard, or an allowlist collection
+    built from the checked value never counts."""
+    sink_idx = lineno - 1
+    start = 0
+    for j in range(sink_idx - 1, -1, -1):
+        if _GO_FUNC_RE.search(
+                _strip_go_strings(_code_line(ctx.lines[j], "go"))):
+            start = j
+            break
+
+    def reassigned_between(a, name):
+        return any(_go_reassigned(ctx.lines[k], name)
+                   for k in range(a + 1, sink_idx))
+
+    def after_block(j, brace):
+        end_line, end_col, exits = _go_disp_block_end(
+            ctx.lines, j, brace)
+        return exits and (sink_idx > end_line or
+                          (sink_idx == end_line and sink_col > end_col))
+
+    def inside_block(j, brace):
+        end_line, end_col, _exits = _go_disp_block_end(
+            ctx.lines, j, brace)
+        return (sink_idx > j or sink_col > brace) and (
+            sink_idx < end_line or
+            (sink_idx == end_line and sink_col <= end_col))
+
+    for j in range(start, sink_idx + 1):
+        code = _strip_go_strings(_code_line(ctx.lines[j], "go"))
+        # Exit guard: if !allowed[var] { ... exits ... }
+        m = _GO_ALLOW_MAP_RE.search(code)
+        if m and m.group(2) == var:
+            brace = code.find("{", m.end())
+            hdr = code[:brace] if brace >= 0 else ""
+            m_if = re.search(r"\bif\b", hdr)
+            if (brace >= 0 and after_block(j, brace)
+                    and not (m_if and "&&" in hdr[m_if.start():])
+                    and not _go_collection_tainted(
+                        ctx.lines, start, j, m.group(1), var)
+                    and not reassigned_between(j, var)):
+                return True
+        # Comma-ok: name, ok := allowed[key]; !ok { exits } validates
+        # both the key and the looked-up name; ; ok { sink } validates
+        # both inside the block.
+        m = _GO_DISP_COMMA_OK_RE.search(code)
+        if m and re.search(r"\bif\b", code[:m.start()]):
+            value_var, collection, key, ok_form = m.groups()
+            if var in (value_var, key):
+                brace = code.find("{", m.end())
+                if brace >= 0 and not _go_collection_tainted(
+                        ctx.lines, start, j, collection, key) \
+                        and not reassigned_between(j, var):
+                    if ok_form == "!ok" and after_block(j, brace):
+                        hdr = code[:brace]
+                        m_if = re.search(r"\bif\b", hdr)
+                        if not (m_if and "&&" in hdr[m_if.start():]):
+                            return True
+                    if ok_form == "ok" and inside_block(j, brace):
+                        return True
+        # Exit guard: if !slices.Contains(allowed, var) { exits }
+        m = _GO_ALLOW_CONTAINS_RE.search(code)
+        if m and m.group(2) == var:
+            brace = code.find("{", m.end())
+            hdr = code[:brace] if brace >= 0 else ""
+            m_if = re.search(r"\bif\b", hdr)
+            if (brace >= 0 and after_block(j, brace)
+                    and not (m_if and "&&" in hdr[m_if.start():])
+                    and not _go_collection_tainted(
+                        ctx.lines, start, j, m.group(1), var)
+                    and not reassigned_between(j, var)):
+                return True
+        # Enclosing positive guard: if allowed[var] { sink }
+        m = _GO_DISP_POS_MAP_RE.search(code)
+        if m and m.group(2) == var:
+            segment = code[m.start():m.start(1)]
+            brace = m.end() - 1
+            if ("!" not in segment and "||" not in segment
+                    and inside_block(j, brace)
+                    and not _go_collection_tainted(
+                        ctx.lines, start, j, m.group(1), var)
+                    and not reassigned_between(j, var)):
+                return True
+        # Enclosing positive guard: if slices.Contains(allowed, var)
+        m = _GO_DISP_POS_CONTAINS_RE.search(code)
+        if m and m.group(2) == var:
+            segment = code[m.start():m.start(1)]
+            brace = m.end() - 1
+            if ("!" not in segment and "||" not in segment
+                    and inside_block(j, brace)
+                    and not _go_collection_tainted(
+                        ctx.lines, start, j, m.group(1), var)
+                    and not reassigned_between(j, var)):
+                return True
+        # Switch over var.
+        m = _GO_DISP_SWITCH_RE.search(code)
+        if m and m.group(1) == var:
+            brace = m.end() - 1
+            if not reassigned_between(j, var):
+                if inside_block(j, brace):
+                    if _go_disp_switch_case_ok(
+                            ctx, j, brace, sink_idx, sink_col):
+                        return True
+                elif _go_switch_has_exiting_default(ctx.lines, j, brace):
+                    return True
+    # Name read from a literal-valued map: var := allowed[key].
+    for j in range(start, sink_idx):
+        code = _strip_go_strings(_code_line(ctx.lines[j], "go"))
+        m = _GO_DISP_LOOKUP_RE.search(code)
+        if m and m.group(1) == var:
+            if (not reassigned_between(j, var)
+                    and _go_disp_map_literal_valued(
+                        ctx, 0, sink_idx, m.group(2))):
+                return True
+    return False
+
+
 def rule_DISP001(ctx):
-    """Ruby dynamic dispatch on user-controlled input: send /
+    """Dynamic dispatch on user-controlled input. Ruby: send /
     public_send / __send__ with a tainted method name, and
     String#constantize on a tainted class name. PHP: call_user_func /
     call_user_func_array with a tainted callable, variable method calls
     ($obj->$method()), and variable variables ($$var / ${$var}).
     Python: getattr / setattr with a tainted attribute name, plus
-    obj.__getattribute__ / obj.__setattr__ and operator.attrgetter."""
+    obj.__getattribute__ / obj.__setattr__ and operator.attrgetter.
+    Go: reflect MethodByName with a tainted method name."""
     if ctx.lang == "py":
         out = []
         # getattr(obj, name[, default]) / setattr(obj, name, value): the
@@ -7530,6 +7806,60 @@ def rule_DISP001(ctx):
                             "of attributes.",
                             taint=_taint_note(taint_var, taint_src,
                                              f"{name}()")))
+        return out
+    if ctx.lang == "go":
+        out = []
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "go")
+            stripped = _strip_go_strings(code)
+            sink_matches = list(re.finditer(r"\.MethodByName\s*\(",
+                                            stripped))
+            if not sink_matches:
+                continue
+            # Pair each real (not in a string or comment) call with
+            # its argument text: _iter_call_args yields arguments for
+            # every raw match on the line in order, so keep the
+            # indices whose match is code.
+            raw_matches = list(re.finditer(r"\.MethodByName\s*\(", line))
+            real_idx = [k for k, m in enumerate(raw_matches)
+                        if m.start() < len(code)
+                        and not _in_string(code, m.start(), "go")]
+            args_list = list(_iter_call_args(ctx.lines, i,
+                                             r"\.MethodByName"))
+            for sink_m, k in zip(sink_matches, real_idx):
+                if k >= len(args_list):
+                    continue
+                first = _first_arg(args_list[k]).strip()
+                if not first or is_single_string_literal(first):
+                    continue
+                taint_var, taint_src = ctx.flow(first, i)
+                if taint_var is None and taint_src is None:
+                    continue
+                tainted_vars = [v for v in ctx.taint_asof(i)
+                                if word_in(first, v)]
+                direct = any(re.search(p, _strip_go_strings(first))
+                             for p in TAINT_SOURCES["go"])
+                if (not direct and tainted_vars and all(
+                        _go_disp_allowlisted(ctx, v, i, sink_m.start())
+                        for v in tainted_vars)):
+                    # Every tainted name in the argument was checked
+                    # against an allowlist before the sink, so it can
+                    # only be one of the listed method names. A taint
+                    # source written inline in the call was never
+                    # checked and keeps the finding.
+                    continue
+                out.append(ctx.hit(
+                    "DISP001", "high",
+                    "MethodByName() with user-controlled method name", i,
+                    "reflect MethodByName turns a string into a method "
+                    "call, so a user-controlled method name hands the "
+                    "attacker every exported method on the value — "
+                    "including destructive ones.",
+                    "Only dispatch method names from an allowlist, or "
+                    "map the input to a fixed set of methods with a "
+                    "switch or a map lookup.",
+                    taint=_taint_note(taint_var, taint_src,
+                                     "MethodByName()")))
         return out
     if ctx.lang == "php":
         out = []
@@ -17043,7 +17373,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py", "go"), rule_MASS001),
-    ("DISP001", ("rb", "php", "py"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py", "go"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js"), rule_SEC007),
