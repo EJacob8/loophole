@@ -58,7 +58,7 @@ Rule IDs are grouped by family:
 | `JWT`     | JWT validation flaws                                         |
 | `KUB`     | Kubernetes manifest misconfiguration                         |
 | `LDAP`    | LDAP injection                                               |
-| ``LIB`    | native library loaded from a user-controlled path            |
+| `LIB`     | native library loaded from a user-controlled path            |
 | `LOG`     | secrets passed to logging calls                              |
 | `LS`      | secrets stored in browser storage                            |
 | `MASS`    | mass assignment with raw params                              |
