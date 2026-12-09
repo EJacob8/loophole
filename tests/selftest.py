@@ -371,7 +371,7 @@ EXPECTED = {
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "DBG001", "CRLF001", "ZIP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -502,7 +502,7 @@ PINNED_MATRIX = {
     ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
-    ("ZIP001", "rb"),
+    ("ZIP001", "rb"), ("ZIP001", "cs"),
     ("JWT002", "rs"),
     ("PATH002", "cs"),
     ("REDIR001", "cs"),
@@ -3854,6 +3854,146 @@ class TestFixtures(unittest.TestCase):
         expected_lines = {
             i for i, line in enumerate(lines, 1)
             if "# ZIP001" in line
+        }
+        self.assertEqual(
+            zip_lines, expected_lines,
+            "ZIP001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - zip_lines)}, "
+            f"extra {sorted(zip_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "ZIP001"}, {"high"})
+
+    def test_zip001_cs(self):
+        """Issue #474: ZIP001 C# port — ZipFile.ExtractToDirectory
+        fires once, and ZipArchiveEntry.ExtractToFile fires once when
+        its target path is built from the entry name (entry.FullName,
+        directly, through a variable, via interpolation, or from a
+        ZipArchiveEntry parameter); a guarded extraction (resolved
+        path verified to stay inside the destination, or an
+        entry-name '..' check), a fixed destination, an entry.Name
+        target, read-only entry access, a sink named only in a
+        comment, and a file with no zip use stay silent."""
+        head = ("using System.IO.Compression;\nusing System.IO;\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (head + "ZipFile.ExtractToDirectory(uploadPath, destDir);\n",
+             "ZipFile.ExtractToDirectory(uploadPath, destDir)"),
+            (head + "using (var archive = ZipFile.OpenRead(uploadPath))\n"
+             "{\n"
+             "    foreach (var entry in archive.Entries)\n"
+             "    {\n"
+             "        entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "    }\n"
+             "}\n",
+             "entry.ExtractToFile(Path.Combine("),
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    var target = Path.Combine(destDir, entry.FullName);\n"
+             "    entry.ExtractToFile(target);\n"
+             "}\n",
+             "entry.ExtractToFile(target)"),
+            (head + "var archive = ZipFile.OpenRead(uploadPath);\n"
+             "var entry = archive.GetEntry(\"file.txt\");\n"
+             "entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n",
+             "entry.ExtractToFile(Path.Combine("),
+            (head + "public void Extract(ZipArchiveEntry entry, string destDir)\n"
+             "{\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             "entry.ExtractToFile(Path.Combine("),
+            # sink call split across lines still fires on its first line
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(\n"
+             "        Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             "entry.ExtractToFile("),
+            # interpolated entry name in the destination
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile($\"{destDir}/{entry.FullName}\");\n"
+             "}\n",
+             "entry.ExtractToFile($\""),
+            # guarded extraction: GetFullPath + StartsWith stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    var target = Path.GetFullPath(Path.Combine(destDir, entry.FullName));\n"
+             "    if (!target.StartsWith(Path.GetFullPath(destDir))) continue;\n"
+             "    entry.ExtractToFile(target);\n"
+             "}\n",
+             None),
+            # entry-name traversal check stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    if (entry.FullName.Contains(\"..\")) continue;\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             None),
+            # fixed destination stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(\"/tmp/fixed.txt\");\n"
+             "}\n",
+             None),
+            # entry.Name alone cannot traverse, so it stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.Name));\n"
+             "}\n",
+             None),
+            # read-only entry access stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    var name = entry.FullName;\n"
+             "    Console.WriteLine(name);\n"
+             "}\n",
+             None),
+            # sink named only in a comment stays silent
+            (head + "foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    // entry.ExtractToFile(Path.Combine(destDir, entry.FullName))\n"
+             "}\n",
+             None),
+            # no zip use: an .ExtractToFile call elsewhere is not an extraction
+            ("foreach (var entry in archive.Entries)\n"
+             "{\n"
+             "    entry.ExtractToFile(Path.Combine(destDir, entry.FullName));\n"
+             "}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".cs")
+            hits = [f for f in findings if f["rule_id"] == "ZIP001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "ZIP001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "ZIP001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "ZIP001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_csharp_zip001_fixture_lines(self):
+        """Issue #474: every ZIP001-marked line in cs_vuln.cs fires
+        ZIP001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        zip_lines = {f["line"] for f in findings
+                     if f["rule_id"] == "ZIP001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// ZIP001" in line
         }
         self.assertEqual(
             zip_lines, expected_lines,
@@ -11348,17 +11488,19 @@ class TestCache(unittest.TestCase):
         DISP001 was ported to Python (issue #359), and to 66 when
         AUTH001 was ported to Rust (issue #775), and to 67 when
         CMD003 learned literal-assigned command
-        variables (issue #391); the version-3
+        variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 67,
-                         "CACHE_VERSION must be 67 after the CMD003 literal-assigned "
-                         "command variables fix (issue #391) landed on top of the "
-                         "AUTH001 Rust port (issue #775) landed on top of the "
-                         "DISP001 Python port (issue #359) landed on top of the "
-                         "TIMEOUT001 JavaScript port (issue #302) landed on top of the "
-                         "DBG001 C# port (issue #783) landed on top of the "
+        self.assertEqual(loophalt.CACHE_VERSION, 68,
+                         "CACHE_VERSION must be 68 after the ZIP001 C# port "
+                         "(issue #474) landed on top of the CMD003 "
+                         "literal-assigned command variables fix (issue #391) "
+                         "landed on top of the AUTH001 Rust port (issue #775) "
+                         "landed on top of the DISP001 Python port (issue #359) "
+                         "landed on top of the TIMEOUT001 JavaScript port "
+                         "(issue #302) landed on top of the DBG001 C# port "
+                         "(issue #783) landed on top of the "
                          "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
