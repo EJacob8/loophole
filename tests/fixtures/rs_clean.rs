@@ -247,3 +247,17 @@ fn state_changing_routes_safe() {
         .same_site(SameSite::Strict).http_only(true).secure(true).finish();
     let _ = (_app, _actix_submit, _cookie);
 }
+
+// CLEAR001 clean (issue #840): FTPS via connect_secure and SFTP via ssh2
+// stay silent — the credentials travel encrypted.
+fn secure_ftp() {
+    let mut ftps = FtpStream::connect_secure("ftp.example.com:21").unwrap(); // CLEAR001-safe: explicit TLS
+    ftps.login("user", "secret").unwrap();
+    let tcp = std::net::TcpStream::connect("example.com:22").unwrap();
+    let mut sess = ssh2::Session::new().unwrap();
+    sess.handshake(&tcp).unwrap();
+    let mut known_hosts = sess.knownhosts().unwrap();
+    known_hosts.read_file("known_hosts").unwrap();
+    let (key, _) = sess.host_key().unwrap();
+    known_hosts.check("example.com", key).unwrap();
+}

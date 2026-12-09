@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
+  (the `ftp` / `suppaftp` crates, including fully-qualified
+  `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,
+  CWE-319): plain FTP sends credentials and data in cleartext. The
+  explicit-TLS variant `FtpStream::connect_secure(...)` and an SFTP
+  session via `ssh2` stay silent. Rust fixtures extended and covered
+  by selftest; `scan --rules` lists CLEAR001 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 76.
+
 - **TLS002 ported to Rust (fixes #841)** — openssl
   `set_min_proto_version(Some(SslVersion::TLS1_0 | TLS1_1))` and
   `set_max_proto_version(...)` with the same versions now fire TLS002

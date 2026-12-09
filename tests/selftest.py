@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002", "CLEAR001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -425,7 +425,7 @@ PINNED_MATRIX = {
     ("SEC006", "yaml"), ("SEC006", "docker"),
     ("ASSERT001", "php"), ("ASSERT001", "py"), ("AUTH001", "cs"), ("AUTH001", "go"), ("AUTH001", "js"), ("AUTH001", "php"), ("AUTH001", "py"), ("AUTH001", "rb"), ("AUTH001", "rs"),
     ("BIND001", "cs"), ("BIND001", "rb"), ("BIND001", "rs"), ("CLEAR001", "go"), ("CLEAR001", "js"), ("CLEAR001", "php"),
-    ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
+    ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CLEAR001", "rs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
     ("CMP001", "py"), ("CMP001", "rb"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
@@ -1027,6 +1027,54 @@ class TestFixtures(unittest.TestCase):
                         f"TLS002 missing from fixture lines {sorted(expected_lines - hits)}")
         self.assertEqual({f["severity"] for f in findings
                           if f["rule_id"] == "TLS002"}, {"medium"})
+
+    def test_clear001_rust(self):
+        """CLEAR001 (issue #840): Rust plain-FTP `FtpStream::connect`
+        fires — the issue's snippet, and the fully-qualified
+        `suppaftp::FtpStream::connect` — while the explicit-TLS
+        `connect_secure` (FTPS) and an SFTP session via ssh2 with a
+        verified host key stay silent. The url here is a fixed
+        literal, so SSRF001 stays silent on every line too."""
+        code = (
+            "use suppaftp::FtpStream;\n"                                # 1
+            "fn main() {\n"                                             # 2
+            "    let mut ftp = FtpStream::connect(\"ftp.example.com:21\").unwrap();\n"  # 3 CLEAR001
+            "    ftp.login(\"user\", \"secret\").unwrap();\n"              # 4
+            "    let mut ftp2 = suppaftp::FtpStream::connect(\"ftp.example.com:21\").unwrap();\n"  # 5 CLEAR001
+            "    let mut ftps = FtpStream::connect_secure(\"ftp.example.com:21\").unwrap();\n"  # 6 silent (FTPS)
+            "    ftps.login(\"user\", \"secret\").unwrap();\n"             # 7
+            "    let tcp = std::net::TcpStream::connect(\"example.com:22\").unwrap();\n"  # 8
+            "    let mut sess = ssh2::Session::new().unwrap();\n"      # 9 silent (SFTP)
+            "    sess.handshake(&tcp).unwrap();\n"                      # 10
+            "    let mut known_hosts = sess.knownhosts().unwrap();\n"   # 11
+            "    known_hosts.read_file(\"known_hosts\").unwrap();\n"     # 12
+            "    let (key, _) = sess.host_key().unwrap();\n"            # 13
+            "    known_hosts.check(\"example.com\", key).unwrap();\n"     # 14
+            "    let _ = (ftp2, ftps, sess);\n"                         # 15
+            "}\n"                                                       # 16
+        )
+        findings = self._scan_source(code, ".rs")
+        by_rule = {}
+        for f in findings:
+            by_rule.setdefault(f["rule_id"], []).append(f["line"])
+        self.assertEqual(sorted(by_rule.get("CLEAR001", [])), [3, 5])
+        flagged = {line for lines in by_rule.values() for line in lines}
+        self.assertFalse(flagged & {1, 2, 4, 6, 7, 8, 9, 10, 11, 12, 13,
+                                    14, 15, 16},
+                         f"clean lines flagged: {by_rule}")
+        # Fixture lines marked CLEAR001 must fire on their own line.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = {f["line"] for f in findings if f["rule_id"] == "CLEAR001"}
+        with open(os.path.join(FIX, "rs_vuln.rs"), encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if line.rstrip().endswith("// CLEAR001")
+        }
+        self.assertTrue(expected_lines.issubset(hits),
+                        f"CLEAR001 missing from fixture lines {sorted(expected_lines - hits)}")
+        self.assertEqual({f["severity"] for f in findings
+                          if f["rule_id"] == "CLEAR001"}, {"medium"})
 
     def test_ruby_path001(self):
         """PATH001 (issue #206): Ruby file sinks fire on a tainted path
@@ -11995,13 +12043,14 @@ class TestCache(unittest.TestCase):
         CORS002 was ported to Rust (issue #782), and to 72
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
         XSS005 was ported to Python (issue #849), and to 75 when
-        TLS002 was ported to Rust (issue #841); the version-3
+        TLS002 was ported to Rust (issue #841), and to 76 when
+        CLEAR001 was ported to Rust (issue #840); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 75,
-                         "CACHE_VERSION must be 75 after the TLS002 Rust port "
-                         "(issue #841) landed on top of the XSS005 Python port "
+        self.assertEqual(loophalt.CACHE_VERSION, 76,
+                         "CACHE_VERSION must be 76 after the CLEAR001 Rust port "
+                         "(issue #840) landed on top of the TLS002 Rust port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "

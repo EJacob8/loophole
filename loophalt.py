@@ -234,6 +234,10 @@ CACHE_VERSION = 74
 # openssl set_min/max_proto_version pins to TLS 1.0/1.1 are now reported
 # and caches need rescanning.
 CACHE_VERSION = 75
+# v76: CLEAR001 now checks Rust files (issue #840), so previously silent
+# FtpStream::connect(...) uses are now reported and caches need
+# rescanning.
+CACHE_VERSION = 76
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -17269,6 +17273,12 @@ def rule_CLEAR001(ctx):
         # ftp:// scheme right after the opening quote).
         "cs": [r"\bFtpWebRequest\s*\.\s*Create\s*\(",
                r"""\bWebRequest\s*\.\s*Create\s*\(\s*["']ftp://"""],
+        # Rust (issue #840): FtpStream::connect is the ftp / suppaftp
+        # crates' plain-FTP entry point and sends credentials and data
+        # in cleartext. connect_secure is the explicit-TLS (FTPS)
+        # variant, so it stays silent — the pattern requires `connect`
+        # followed by `(`, not `connect_secure`.
+        "rs": [r"\bFtpStream\s*::\s*connect\s*\("],
     }
     return regex_rule(
         ctx, "CLEAR001", "medium",
@@ -17910,7 +17920,7 @@ RULES = [
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
     ("ASSERT001", ("py", "php"), rule_ASSERT001),
-    ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
+    ("CLEAR001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),
     ("DOCK003", ("docker",), rule_DOCK003),
