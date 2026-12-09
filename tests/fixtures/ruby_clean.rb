@@ -330,3 +330,4 @@ Net::HTTP.get(URI("https://api.example.com/items"), sec007_headers) # SEC007-saf
 HTTParty.get("https://api.example.com/items?page=2", timeout: 10) # SEC007-safe: non-sensitive query param
 RestClient.post("https://api.example.com/login", { password: pw }) # SEC007-safe: credential in POST body
 Faraday.get("https://api.example.com/health") # SEC007-safe: no credential parameter
+# HTTParty.get("https://api.example.com/items?token=<redacted>") # SEC007-safe: commented out

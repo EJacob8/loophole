@@ -16261,11 +16261,13 @@ _SEC007_SINKS = {
     "js": [r"(?<![\w.])fetch\s*\(",
            r"axios\.(get|post|request)\s*\(",
            r"(?<![\w.])https?\.(get|request)\s*\("],
-    "rb": [r"Net::HTTP\.(get|post|put|delete|head|request)\s*\(",
-           r"URI\.open\s*\(",
-           r"HTTParty\.(get|post|put|delete|patch|head)\s*\(",
-           r"RestClient\.(get|post|put|delete|patch)\s*\(",
-           r"Faraday\.(get|post|put|delete|patch)\s*\("],
+    # Ruby patterns carry no trailing paren: _rb_call_args adds it
+    # for parenthesised calls and also yields command-style calls.
+    "rb": [r"Net::HTTP\.(get|post|put|delete|head|request)",
+           r"URI\.open",
+           r"HTTParty\.(get|post|put|delete|patch|head)",
+           r"RestClient\.(get|post|put|delete|patch)",
+           r"Faraday\.(get|post|put|delete|patch)"],
 }
 
 
@@ -16293,7 +16295,7 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
         expr = m_uri.group(1).strip()
     if _SEC007_PARAM.search(expr):
         return expr
-    m = re.fullmatch(r"[A-Za-z_$][\w$.]*", expr)
+    m = re.fullmatch(r"@{0,2}[A-Za-z_$][\w$.]*", expr)
     if not m:
         return None
     var = m.group(0)
@@ -16317,18 +16319,33 @@ def rule_SEC007(ctx):
     out = []
     for i, line in enumerate(ctx.lines, 1):
         for pat in _SEC007_SINKS[ctx.lang]:
-            m = re.search(pat, line)
-            if not m:
-                continue
-            fname = re.sub(r"\s*\($", "", m.group(0))
-            args = call_args(line, re.escape(fname), lang=ctx.lang)
-            if args is None:
-                continue
+            if ctx.lang == "rb":
+                # Ruby-aware collection: comment-stripped lines (a
+                # commented-out call never fires), parenthesised
+                # calls across lines, and command-style calls
+                # without parens.
+                calls = list(_rb_call_args(ctx, i, pat))
+                if not calls:
+                    continue
+                m, args = calls[0]
+                fname = m.group(0)
+                code_lines = ctx._rb_code_lines
+                prefix = code_lines[i - 1][:m.start()]
+            else:
+                m = re.search(pat, line)
+                if not m:
+                    continue
+                fname = re.sub(r"\s*\($", "", m.group(0))
+                args = call_args(line, re.escape(fname), lang=ctx.lang)
+                if args is None:
+                    continue
+                code_lines = ctx.lines
+                prefix = line[:m.start()]
             parts = _split_top_level_args(args)
             if not parts:
                 continue
             url_expr = _sec007_url_expr(
-                ctx.lines, i, line[:m.start()], parts[0])
+                code_lines, i, prefix, parts[0])
             if url_expr is None:
                 continue
             pm = _SEC007_PARAM.search(url_expr)

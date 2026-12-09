@@ -7264,10 +7264,17 @@ class TestFixtures(unittest.TestCase):
                     "HTTParty.get(\"https://api.example.com/data?token=#{token}\", timeout: 10)\n"
                     "RestClient.get(\"https://api.example.com/data?password=<redacted>\")\n"
                     "Faraday.get(\"https://api.example.com/data?api_key=\" + api_key)\n"
-                    "URI.open(\"https://api.example.com/data?secret=<redacted>\")\n",
+                    "URI.open(\"https://api.example.com/data?secret=<redacted>\")\n"
+                    "HTTParty.get \"https://api.example.com/data?token=#{token}\"\n"
+                    "RestClient.get(\n"
+                    "  \"https://api.example.com/data?password=<redacted>\")\n"
+                    "@url = \"https://api.example.com/data?token=#{token}\"\n"
+                    "Net::HTTP.get(URI(@url))\n"
+                    "# HTTParty.get(\"https://api.example.com/data?token=<redacted>\")\n",
                     {("SEC007", 4, "medium"), ("SEC007", 6, "medium"),
                      ("SEC007", 7, "medium"), ("SEC007", 8, "medium"),
-                     ("SEC007", 9, "medium")}),
+                     ("SEC007", 9, "medium"), ("SEC007", 10, "medium"),
+                     ("SEC007", 11, "medium"), ("SEC007", 14, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
