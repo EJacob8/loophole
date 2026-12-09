@@ -514,7 +514,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cors002"></a>CORS002 | high | CORS reflects any request Origin, or credentials combined with a wildcard origin |
 | <a name="rule-crlf001"></a>CRLF001 | medium | HTTP header injection — user-influenced value written into a response header |
 | <a name="rule-crlf002"></a>CRLF002 | high | PHP `mail()` header injection — user-controlled `$additional_headers` argument, or CR/LF concatenated into `$to`/`$subject` |
-| <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` instead of a constant-time compare |
+| <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` (C# also `.Equals()`) instead of a constant-time compare |
 | <a name="rule-redir002"></a>REDIR002 | medium | DOM open redirect — `location` assigned from user input (JS/TS) |
 | <a name="rule-xxe002"></a>XXE002 | high | XXE — libxmljs entity expansion enabled (`noent`/`dtdload`) |
 | <a name="rule-xss005"></a>XSS005 | high | `insertAdjacentHTML`, Vue `v-html`, Angular `bypassSecurityTrust*`, Go `template.HTML()` on dynamic values, Go `text/template` executed into an HTTP response, Python `Markup()` on dynamic values |

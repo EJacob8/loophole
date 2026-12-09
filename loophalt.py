@@ -234,6 +234,10 @@ CACHE_VERSION = 74
 # openssl set_min/max_proto_version pins to TLS 1.0/1.1 are now reported
 # and caches need rescanning.
 CACHE_VERSION = 75
+# v76: CMP001 now checks C# files (issue #693), so previously silent
+# == / .Equals() comparisons of secrets are now reported and caches
+# need rescanning.
+CACHE_VERSION = 76
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15384,7 +15388,7 @@ def rule_CRLF002(ctx):
 
 _CMP_SAFE = re.compile(
     r"(?i)(compare_digest|timingSafeEqual|hash_equals|"
-    r"ConstantTimeCompare|secure_compare)")
+    r"ConstantTimeCompare|secure_compare|FixedTimeEquals)")
 _CMP_NAME = re.compile(
     r"(?i)(token|secret|password|passwd|api[_-]?key|apikey|signature|"
     r"hmac|digest|otp)")
@@ -15422,6 +15426,36 @@ def rule_CMP001(ctx):
     for i, line in enumerate(ctx.lines, 1):
         if _gated_search(_CMP_SAFE, line):
             continue
+        if ctx.lang == "cs":
+            # C# string comparison via .Equals(...) has the same hole:
+            # receiver.Equals(arg), or string.Equals(a, b) / object.Equals(a, b).
+            for em in re.finditer(r"\.\s*Equals\s*\(", line):
+                args = call_args(line[em.start():], r"\.\s*Equals",
+                                 lang="cs")
+                if args is None:
+                    continue
+                parts = [p.strip() for p in _split_top_level_args(args)]
+                if not parts:
+                    continue
+                recv = _operand_left(line[:em.start()])
+                if re.search(r"(?i)^(?:string|object)$", recv):
+                    left, right = (parts + ["", ""])[:2]
+                else:
+                    left, right = recv, parts[0]
+                if _is_literal_operand(left) or _is_literal_operand(right):
+                    continue  # constant check (Equals(""), Equals(null))
+                if not (_CMP_NAME.search(left) or _CMP_NAME.search(right)):
+                    continue
+                out.append(ctx.hit(
+                    "CMP001", "medium",
+                    "Secret compared with .Equals (timing side channel)", i,
+                    ".Equals returns on the first differing byte, leaking how "
+                    "much of a guess was right — over many requests an attacker "
+                    "recovers tokens and HMACs byte by byte.",
+                    "Compare in constant time: hmac.compare_digest (Python), "
+                    "crypto.timingSafeEqual (JS), hash_equals (PHP), "
+                    "subtle.ConstantTimeCompare (Go), "
+                    "CryptographicOperations.FixedTimeEquals (C#)."))
         m = _gated_search(r"(?<![=!<>])={2,3}(?![=])", line)
         if not m:
             continue
@@ -15441,6 +15475,7 @@ def rule_CMP001(ctx):
             "Compare in constant time: hmac.compare_digest (Python), "
             "crypto.timingSafeEqual (JS), hash_equals (PHP), "
             "subtle.ConstantTimeCompare (Go), "
+            "CryptographicOperations.FixedTimeEquals (C#), "
             "ActiveSupport::SecurityUtils.secure_compare (Ruby)."))
     return out
 
@@ -17902,7 +17937,7 @@ RULES = [
     ("CORS002", ("js", "py", "go", "php", "rb", "rs"), rule_CORS002),
     ("CRLF001", ("js", "py", "php", "rb", "cs"), rule_CRLF001),
     ("CRLF002", ("php",), rule_CRLF002),
-    ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
+    ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
     ("XSS005", ("js", "go", "py"), rule_XSS005),

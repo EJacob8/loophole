@@ -314,3 +314,13 @@ public void SetStaticHeader(HttpResponse Response)
     Response.Headers.Append("X-Static", "fixed-value"); // CRLF001-safe: literal
     // Response.Headers.Add("X-User", userInput); // CRLF001-safe: commented out
 }
+
+public bool CheckTokenSafe(string providedToken, string storedToken, string apiKey, string storedKey, string name)
+{
+    if (CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(providedToken), Encoding.UTF8.GetBytes(storedToken))) { return true; } // CMP001-safe: constant-time compare
+    if (providedToken == null) { return false; } // CMP001-safe: null check
+    if (providedToken == "") { return false; } // CMP001-safe: empty check
+    if (name == "admin") { return false; } // CMP001-safe: non-secret comparison
+    if (apiKey.Equals("")) { return false; } // CMP001-safe: literal
+    return false;
+}
