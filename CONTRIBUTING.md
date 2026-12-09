@@ -66,7 +66,7 @@ Rule IDs are grouped by family:
 | `NOSQL`   | NoSQL injection                                              |
 | `PATH`    | path traversal / file handling                               |
 | `PERM`    | world-writable file permissions                              |
-| ``PLG`    | native plugin loaded from a user-controlled path             |
+| `PLG`     | native plugin loaded from a user-controlled path             |
 | `PPROF`   | Go pprof debug endpoints exposed                             |
 | `PROTO`   | prototype pollution                                          |
 | `RAND`    | insecure randomness                                          |
