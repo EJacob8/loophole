@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **PERM001 ported to C# (fixes #839)** — a `FileSystemAccessRule`
+  granting `Everyone` / `World` / `BUILTIN\Users` (or
+  `WellKnownSidType.WorldSid` / `BuiltinUsersSid`)
+  `FileSystemRights.FullControl` (or `Modify` / `Write`) with
+  `AccessControlType.Allow` now fires PERM001 (medium, CWE-732): the
+  ACL equivalent of chmod 0777. A named service account, Read-only
+  access, a Deny rule, and a sink named only in a comment or a
+  string stay silent. C# fixtures extended and covered by selftest;
+  `scan --rules` lists PERM001 with `js,py,go,php,rb,rs,cs`;
+  `CACHE_VERSION` 78.
+
 - **XPATH001 ported to Rust (fixes #837)** — sxd-xpath
   `evaluate_xpath(doc, expr)` and `Factory` builds
   (`Factory::build` / `Factory::new().build` / `.build` on a
