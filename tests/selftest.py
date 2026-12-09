@@ -369,7 +369,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -487,7 +487,7 @@ PINNED_MATRIX = {
     ("SEC005", "py"), ("SEC005", "rb"), ("SEC005", "rs"),
     ("SEC006", "cs"), ("SEC006", "go"), ("SEC006", "js"), ("SEC006", "php"),
     ("SEC006", "py"), ("SEC006", "rb"), ("SEC006", "rs"),
-    ("SEC007", "js"), ("SEC007", "py"),
+    ("SEC007", "js"), ("SEC007", "py"), ("SEC007", "rb"),
     ("SQLI001", "js"), ("SQLI002", "py"), ("SQLI003", "go"), ("SQLI004", "php"),
     ("SQLI005", "rb"), ("SQLI006", "cs"), ("SQLI007", "rs"), ("SSH001", "py"),
     ("SSH001", "rs"),
@@ -7256,6 +7256,18 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data?password=hunter2\");\n",
                     {("SEC007", 3, "medium"), ("SEC007", 5, "medium"),
                      ("SEC007", 6, "medium"), ("SEC007", 7, "medium")}),
+            ".rb": ("require \"net/http\"\n"
+                    "api_key = \"<redacted>\"\n"
+                    "url = \"https://api.example.com/data?api_key=#{api_key}\"\n"
+                    "Net::HTTP.get(URI(url))\n"
+                    "token = params[:token]\n"
+                    "HTTParty.get(\"https://api.example.com/data?token=#{token}\", timeout: 10)\n"
+                    "RestClient.get(\"https://api.example.com/data?password=<redacted>\")\n"
+                    "Faraday.get(\"https://api.example.com/data?api_key=\" + api_key)\n"
+                    "URI.open(\"https://api.example.com/data?secret=<redacted>\")\n",
+                    {("SEC007", 4, "medium"), ("SEC007", 6, "medium"),
+                     ("SEC007", 7, "medium"), ("SEC007", 8, "medium"),
+                     ("SEC007", 9, "medium")}),
         }
         for suffix, (src, expected) in cases.items():
             with tempfile.NamedTemporaryFile(
@@ -7297,6 +7309,11 @@ class TestFixtures(unittest.TestCase):
                     "fetch(\"https://api.example.com/data\", { headers: authHeaders });\n"
                     "fetch(\"https://api.example.com/data?page=2\");\n"
                     "fetch(\"https://api.example.com/data\", { method: \"POST\", body: JSON.stringify({ password: pw }) });\n"),
+            ".rb": ("headers = { \"Authorization\" => \"Bearer #{api_token}\" }\n"
+                    "Net::HTTP.get(URI(\"https://api.example.com/data\"), headers)\n"
+                    "HTTParty.get(\"https://api.example.com/data?page=2\", timeout: 10)\n"
+                    "RestClient.post(\"https://api.example.com/login\", { password: pw })\n"
+                    "Faraday.get(\"https://api.example.com/health\")\n"),
         }
         for suffix, src in clean.items():
             with tempfile.NamedTemporaryFile(
@@ -11836,12 +11853,13 @@ class TestCache(unittest.TestCase):
         variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474), and to 69 when
         DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773), and to 71 when
         CORS002 was ported to Rust (issue #782), and to 72
-        for concatenation and shell-quoting fixes (issues #724/#725); the version-3
+        for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 72,
-                         "CACHE_VERSION must be 72 after concatenation fixes "
+        self.assertEqual(loophalt.CACHE_VERSION, 73,
+                         "CACHE_VERSION must be 73 after the SEC007 Ruby port "
+                         "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
                          "(issue #782) landed on top of the CSRF001 Rust port "
                          "(issue #773) landed on top of the DISP001 Go port "
