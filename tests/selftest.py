@@ -377,7 +377,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001", "TLS002", "XPATH001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -513,6 +513,7 @@ PINNED_MATRIX = {
     ("JWT002", "cs"),
     ("TIMEOUT001", "cs"),
     ("XPATH001", "cs"),
+    ("XPATH001", "rs"),
     ("XXE001", "cs"),
 }
 
@@ -12049,12 +12050,14 @@ class TestCache(unittest.TestCase):
         for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
         XSS005 was ported to Python (issue #849), and to 75 when
         TLS002 was ported to Rust (issue #841), and to 76 when
-        CMP001 was ported to C# (issue #693); the version-3
+        CMP001 was ported to C# (issue #693), and to 77 when
+        XPATH001 was ported to Rust (issue #837); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 76,
-                         "CACHE_VERSION must be 76 after the CMP001 C# port "
+        self.assertEqual(loophalt.CACHE_VERSION, 77,
+                         "CACHE_VERSION must be 77 after the XPATH001 Rust port "
+                         "(issue #837) landed on top of the CMP001 C# port "
                          "(issue #693) landed on top of the TLS002 Rust port "
                          "(issue #841) landed on top of the XSS005 Python port "
                          "(issue #849) landed on top of the SEC007 Ruby port "
@@ -16721,6 +16724,142 @@ class TestXpath001Cs(unittest.TestCase):
         )
         self.assertEqual(self._scan_cs(static), [])
         self.assertEqual(self._scan_cs(linq_and_compiled), [])
+
+
+class TestXpath001Rs(unittest.TestCase):
+    """Issue #837: XPATH001 Rust sxd-xpath evaluate_xpath / Factory."""
+
+    def _scan_rs(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".rs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XPATH001"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_xpath_sinks_flag_high(self):
+        cases = [
+            # The issue's snippet: a format!-built variable.
+            (
+                "use sxd_xpath::{evaluate_xpath, Factory};\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let expr = format!(\"//user[name='{}']\", user);\n"
+                "    let v = evaluate_xpath(doc, &expr).unwrap();\n"
+                "}\n"
+            ),
+            # Direct format! in the sink, multi-line call.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let v = evaluate_xpath(\n"
+                "        doc,\n"
+                "        &format!(\"//user[name='{}']\", user)).unwrap();\n"
+                "}\n"
+            ),
+            # Tainted variable straight into the sink.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document) {\n"
+                "    let user = std::env::args().nth(1).unwrap();\n"
+                "    let v = evaluate_xpath(doc, &user).unwrap();\n"
+                "}\n"
+            ),
+            # Factory build over a concatenated expression.
+            (
+                "use sxd_xpath::Factory;\n"
+                "fn q(user: &str) {\n"
+                "    let factory = Factory::new();\n"
+                "    let e = factory.build(\n"
+                "        &(\"//user[name='\".to_string() + user + \"']\"));\n"
+                "}\n"
+            ),
+            # push_str-built expression.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let mut e = String::from(\"//user[name='\");\n"
+                "    e.push_str(user);\n"
+                "    let v = evaluate_xpath(doc, &e).unwrap();\n"
+                "}\n"
+            ),
+        ]
+        for src in cases:
+            hits = self._scan_rs(src)
+            self.assertEqual(len(hits), 1, f"expected 1 XPATH001 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+        tainted = self._scan_rs(cases[2])
+        self.assertTrue(tainted[0].taint)
+
+    def test_fixed_and_guarded_expressions_stay_silent(self):
+        cases = [
+            # Literal, literal variable, placeholder-free format!.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document) {\n"
+                "    let v = evaluate_xpath(doc, \"//user\").unwrap();\n"
+                "    let e = \"//user[name='alice']\";\n"
+                "    let v2 = evaluate_xpath(doc, e).unwrap();\n"
+                "    let v3 = evaluate_xpath(\n"
+                "        doc, &format!(\"//user[active='true']\")).unwrap();\n"
+                "}\n"
+            ),
+            # Match-allowlisted expression and one reassigned to a
+            # constant before the sink.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    let kind = std::env::args().nth(1).unwrap();\n"
+                "    let e = match kind.as_str() {\n"
+                "        \"admin\" => \"//admin\", _ => \"//user\" };\n"
+                "    let v = evaluate_xpath(doc, e).unwrap();\n"
+                "    let mut r = format!(\"//user[name='{}']\", user);\n"
+                "    r = \"//user\".to_string();\n"
+                "    let v2 = evaluate_xpath(doc, &r).unwrap();\n"
+                "}\n"
+            ),
+            # A sink named only in a comment or a string, and a
+            # .build( on an unrelated receiver.
+            (
+                "use sxd_xpath::evaluate_xpath;\n"
+                "fn q(doc: &sxd_document::dom::Document, user: &str) {\n"
+                "    // evaluate_xpath(doc, &format!(\"//u[{}]\", user))\n"
+                "    let s = \"evaluate_xpath(doc, &expr)\";\n"
+                "    let e = builder.build(&format!(\"//u[{}]\", user));\n"
+                "    let v = evaluate_xpath(doc, \"//user\").unwrap();\n"
+                "}\n"
+            ),
+            # No sxd-xpath use in the file: the gate keeps it silent.
+            (
+                "fn q(doc: &Doc, user: &str) {\n"
+                "    let v = evaluate_xpath(\n"
+                "        doc, &format!(\"//user[name='{}']\", user));\n"
+                "}\n"
+            ),
+        ]
+        for src in cases:
+            self.assertEqual(self._scan_rs(src), [],
+                             f"expected no XPATH001 for:\n{src}")
+
+    def test_rs_fixture_marked_lines_fire_exactly(self):
+        """Every XPATH001-marked line in rs_vuln.rs fires XPATH001,
+        and no other line in the fixture does."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        path = os.path.join(ROOT, "tests", "fixtures", "rs_vuln.rs")
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        marked = {n for n, line in enumerate(lines, 1)
+                  if "// XPATH001" in line}
+        fired = {f.line for f in loophalt.scan_file(path)
+                 if f.rule_id == "XPATH001"}
+        self.assertEqual(fired, marked,
+                         f"XPATH001 fixture lines mismatch: "
+                         f"fired {sorted(fired)} vs marked {sorted(marked)}")
 
 
 class TestXxe001Cs(unittest.TestCase):
