@@ -13584,6 +13584,72 @@ class TestRuleExceptionDiagnostics(unittest.TestCase):
         self.assertIn("CRASH999", err.getvalue(),
                       "no debug diagnostic for crashing rule on stderr")
 
+    def test_crashing_rule_makes_scan_incomplete(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def rule_crash(ctx):
+            raise ValueError("boom")
+
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write("x = 1\n")
+            path = tmp.name
+        lang = loophalt.detect_lang(path)
+        entry = ("CRASH999", (lang,), rule_crash)
+        errors = loophalt._rule_errors
+        saved_errors = list(errors)
+        try:
+            clean_out = io.StringIO()
+            clean_err = io.StringIO()
+            with redirect_stdout(clean_out), redirect_stderr(clean_err):
+                clean_result = loophalt.main(["scan", path, "--no-color"])
+            self.assertEqual(clean_result, 0)
+            self.assertEqual(clean_out.getvalue(), "✓ No loophalts found.\n")
+            self.assertEqual(clean_err.getvalue(), "")
+
+            loophalt.RULES.append(entry)
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                result = loophalt.main(["scan", path, "--no-color",
+                                        "--fail-on", "never"])
+        finally:
+            if entry in loophalt.RULES:
+                loophalt.RULES.remove(entry)
+            errors[:] = saved_errors
+            os.unlink(path)
+
+        self.assertEqual(result, 2,
+                         "a crashed rule must fail even with --fail-on never")
+        self.assertIn("No loophalts found.", out.getvalue())
+        self.assertIn("scan incomplete", err.getvalue())
+        self.assertIn("CRASH999", err.getvalue())
+        self.assertIn(repr(path), err.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "sample.py")
+            with open(path, "w", encoding="utf-8") as sample:
+                sample.write("x = 1\n")
+            baseline = os.path.join(tmpdir, "baseline.json")
+            out = io.StringIO()
+            err = io.StringIO()
+            loophalt.RULES.append(entry)
+            try:
+                with redirect_stdout(out), redirect_stderr(err):
+                    result = loophalt.main([
+                        "scan", path, "--no-color", "--write-baseline",
+                        baseline])
+            finally:
+                loophalt.RULES.remove(entry)
+                errors[:] = saved_errors
+            self.assertEqual(result, 2)
+            self.assertFalse(os.path.exists(baseline),
+                             "an incomplete scan must not write a baseline")
+            self.assertIn("scan incomplete", err.getvalue())
+
 
 class TestCorpusNoRuleExceptions(unittest.TestCase):
     """Every rule runs without raising over the fixture corpus and over
