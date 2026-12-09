@@ -321,3 +321,11 @@ public void SetUserHeader(HttpRequest Request, HttpResponse Response)
     Response.Headers["X-User"] = headerUser; // CRLF001 (indexer)
     Response.Headers.Append("X-User", Request.Query["name"]); // CRLF001 (direct source)
 }
+
+public bool CheckToken(string providedToken, string storedToken, string apiKey, string storedKey)
+{
+    if (providedToken == storedToken) { return true; } // CMP001
+    if (apiKey.Equals(storedKey)) { return true; } // CMP001
+    if (string.Equals(providedToken, storedToken)) { return true; } // CMP001
+    return false;
+}
