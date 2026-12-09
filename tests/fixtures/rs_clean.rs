@@ -218,3 +218,16 @@ fn auth001_routes_safe() {
     let _ok7 = Router::new().route("/home", get(list_users));
     let _ = (_ok1, _ok2, _ok3, _ok4, _ok5, _ok6, _ok7);
 }
+
+// State-changing routes with a defence (issue #773): a token
+// middleware layer covers the axum routes, and a strict same-site
+// session cookie covers the actix route — both stay silent.
+fn state_changing_routes_safe() {
+    let _app = Router::new()
+        .route("/submit", post(submit_form))
+        .layer(CsrfConfig::new());
+    let _actix_submit = App::new().route("/submit", web::post().to(submit_form));
+    let _cookie = Cookie::build("session", "abc")
+        .same_site(SameSite::Strict).http_only(true).secure(true).finish();
+    let _ = (_app, _actix_submit, _cookie);
+}
