@@ -11524,7 +11524,7 @@ class TestPrecommit(unittest.TestCase):
         self.assertEqual(hook["language"], "python")
         self.assertEqual(hook["entry"], "loophalt scan")
         for tag in ("javascript", "jsx", "ts", "tsx", "python", "go",
-                    "php", "rust", "csharp"):
+                    "php", "rust", "csharp", "terraform", "yaml", "dockerfile"):
             self.assertIn(tag, hook["types_or"],
                           f"types_or is missing {tag}")
 
@@ -11591,6 +11591,90 @@ class TestPrecommit(unittest.TestCase):
                              "the hook must scan the staged files even "
                              "when one name looks like an option:\n"
                              + proc.stdout + proc.stderr)
+
+    def test_hook_fails_on_vulnerable_iac_files(self):
+        """Staged Terraform, Dockerfile, and Kubernetes YAML files with
+        findings must fail the pre-commit hook (issue #863)."""
+        cases = {
+            "main.tf": (
+                'resource "aws_s3_bucket" "b" {\n'
+                '  bucket = "my-bucket"\n'
+                '  acl    = "public-read"\n'
+                '}\n'
+            ),
+            "Dockerfile": (
+                "FROM ubuntu:22.04\n"
+                "RUN curl -fsSL https://example.com/install.sh | sh\n"
+                "USER appuser\n"
+                "CMD [\"sleep\", \"infinity\"]\n"
+            ),
+            "pod.yaml": (
+                "apiVersion: v1\n"
+                "kind: Pod\n"
+                "metadata:\n"
+                "  name: app\n"
+                "spec:\n"
+                "  containers:\n"
+                "    - name: app\n"
+                "      image: nginx:1.25\n"
+                "      securityContext:\n"
+                "        privileged: true\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in cases.items():
+                path = os.path.join(d, name)
+                with open(path, "w") as fh:
+                    fh.write(body)
+                proc = self._run_hook(path)
+                self.assertEqual(
+                    proc.returncode, 1,
+                    f"hook should fail on vulnerable {name}:\n"
+                    + proc.stdout + proc.stderr,
+                )
+
+    def test_hook_passes_on_clean_iac_files(self):
+        """Clean Terraform, Dockerfile, and Kubernetes YAML files pass."""
+        cases = {
+            "main.tf": (
+                'resource "aws_s3_bucket" "b" {\n'
+                '  bucket = "my-private-bucket"\n'
+                '}\n'
+            ),
+            "Dockerfile": (
+                "FROM ubuntu:22.04@sha256:0123456789abcdef0123456789abcdef"
+                "0123456789abcdef0123456789abcdef\n"
+                "USER 1000:1000\n"
+                "CMD [\"/app/server\"]\n"
+            ),
+            "pod.yaml": (
+                "apiVersion: v1\n"
+                "kind: Pod\n"
+                "metadata:\n"
+                "  name: app\n"
+                "spec:\n"
+                "  containers:\n"
+                "    - name: app\n"
+                "      image: nginx:1.25.4\n"
+                "      securityContext:\n"
+                "        runAsNonRoot: true\n"
+                "        readOnlyRootFilesystem: true\n"
+                "        allowPrivilegeEscalation: false\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, body in cases.items():
+                path = os.path.join(d, name)
+                with open(path, "w") as fh:
+                    fh.write(body)
+                paths.append(path)
+            proc = self._run_hook(*paths)
+            self.assertEqual(
+                proc.returncode, 0,
+                "hook should pass on clean IaC files:\n"
+                + proc.stdout + proc.stderr,
+            )
 
 
 class TestCache(unittest.TestCase):
