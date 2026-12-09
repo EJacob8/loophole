@@ -71,6 +71,33 @@ TOOLS = [
                                            "refs) instead of the working "
                                            "tree — finds secrets that "
                                            "were committed and removed."},
+                "baseline": {"type": "string",
+                             "description": "Path to a baseline JSON file "
+                                            "(relative to the scanned root); "
+                                            "findings recorded in it are "
+                                            "hidden (matches --baseline)."},
+                "exclude": {"type": "string",
+                            "description": "Comma-separated directory names "
+                                           "or patterns to skip (matches "
+                                           "--exclude)."},
+                "config": {"type": "string",
+                           "description": "Path to a Loophalt config JSON "
+                                          "file (relative to the scanned "
+                                          "root; matches --config)."},
+                "max_size": {"type": "integer",
+                             "minimum": 0,
+                             "description": "Skip files larger than this "
+                                            "many kilobytes (0 disables the "
+                                            "cap; matches --max-size)."},
+                "cache": {"type": "string",
+                          "description": "Path to an incremental scan cache "
+                                         "JSON file (relative to the scanned "
+                                         "root; matches --cache)."},
+                "jobs": {"type": "integer",
+                         "minimum": 0,
+                         "description": "Number of parallel worker "
+                                        "processes (0 = one per CPU; "
+                                        "matches --jobs)."},
             },
             "required": ["path"],
         },
@@ -107,11 +134,36 @@ def _text(text, is_error=False):
             "isError": is_error}
 
 
+def _resolve_under_root(scan_path, raw_path, label):
+    root = os.path.realpath(
+        scan_path if os.path.isdir(scan_path)
+        else (os.path.dirname(os.path.abspath(scan_path)) or ".")
+    )
+    candidate = os.path.realpath(
+        raw_path if os.path.isabs(raw_path) else os.path.join(root, raw_path)
+    )
+    try:
+        inside = os.path.commonpath([root, candidate]) == root
+    except ValueError:
+        inside = False
+    if not inside:
+        return None, f"loophalt: {label} path escapes scanned root: {raw_path}"
+    return candidate, None
+
+
 def tool_scan(args):
     path = args.get("path", "")
     if not path or not os.path.exists(path):
         return _text(f"loophalt: no such file or directory: {path}",
                      is_error=True)
+    resolved_paths = {}
+    for key in ("baseline", "config", "cache"):
+        val = args.get(key)
+        if val:
+            resolved, err = _resolve_under_root(path, str(val), key)
+            if err:
+                return _text(err, is_error=True)
+            resolved_paths[key] = resolved
     with tempfile.NamedTemporaryFile(suffix=".json",
                                      delete=False) as tmp:
         out_path = tmp.name
@@ -123,6 +175,15 @@ def tool_scan(args):
             cmd += ["--diff", args["diff"]]
         if args.get("history"):
             cmd += ["--history"]
+        for key in ("baseline", "config", "cache"):
+            if key in resolved_paths:
+                cmd += [f"--{key}", resolved_paths[key]]
+        if args.get("exclude"):
+            cmd += ["--exclude", str(args["exclude"])]
+        if args.get("max_size") is not None:
+            cmd += ["--max-size", str(int(args["max_size"]))]
+        if args.get("jobs") is not None:
+            cmd += ["--jobs", str(int(args["jobs"]))]
         proc = _run_scanner(cmd)
         if proc.returncode == 2:
             return _text(proc.stderr.strip() or "loophalt: scan error",

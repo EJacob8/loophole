@@ -14417,6 +14417,87 @@ class TestMcpServer(unittest.TestCase):
         self.assertFalse(resp["result"]["isError"])
         self.assertIn("CMD002", text)
 
+    def test_scan_tool_supports_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "app.py")
+            with open(target, "w") as fh:
+                fh.write('import os\nos.system("ping " + host)\n')
+            baseline = os.path.join(tmp, "baseline.json")
+            proc = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "loophalt.py"),
+                 "scan", tmp, "--write-baseline", baseline, "--no-color"],
+                capture_output=True, text=True,
+            )
+            self.assertIn(proc.returncode, (0, 1))
+            (resp,) = self._session([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "scan",
+                            "arguments": {"path": tmp,
+                                          "baseline": "baseline.json"}}},
+            ])
+        self.assertFalse(resp["result"]["isError"])
+        self.assertIn("No loophalts found",
+                      resp["result"]["content"][0]["text"])
+
+    def test_scan_tool_supports_exclude(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skip_dir = os.path.join(tmp, "generated")
+            os.makedirs(skip_dir)
+            with open(os.path.join(skip_dir, "bad.py"), "w") as fh:
+                fh.write('import os\nos.system("ping " + host)\n')
+            with open(os.path.join(tmp, "clean.py"), "w") as fh:
+                fh.write("def ok():\n    return 1\n")
+            (resp,) = self._session([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "scan",
+                            "arguments": {"path": tmp,
+                                          "exclude": "generated"}}},
+            ])
+        self.assertFalse(resp["result"]["isError"])
+        self.assertIn("No loophalts found",
+                      resp["result"]["content"][0]["text"])
+
+    def test_scan_tool_rejects_escaping_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "clean.py"), "w") as fh:
+                fh.write("x = 1\n")
+            for key in ("baseline", "config", "cache"):
+                (resp,) = self._session([
+                    {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                     "params": {"name": "scan",
+                                "arguments": {"path": tmp,
+                                              key: "../outside.json"}}},
+                ])
+                self.assertTrue(resp["result"]["isError"])
+                self.assertIn("escapes",
+                              resp["result"]["content"][0]["text"])
+
+    def test_scan_tool_supports_config_cache_max_size_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            skip_dir = os.path.join(tmp, "vendor")
+            os.makedirs(skip_dir)
+            with open(os.path.join(skip_dir, "bad.py"), "w") as fh:
+                fh.write('import os\nos.system("ping " + host)\n')
+            with open(os.path.join(tmp, "clean.py"), "w") as fh:
+                fh.write("def ok():\n    return 1\n")
+            with open(os.path.join(tmp, "custom.json"), "w") as fh:
+                json.dump({"exclude": ["vendor"]}, fh)
+            (resp,) = self._session([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "scan",
+                            "arguments": {"path": tmp,
+                                          "config": "custom.json",
+                                          "cache": ".loophalt-cache.json",
+                                          "max_size": 1024,
+                                          "jobs": 0}}},
+            ])
+            self.assertFalse(resp["result"]["isError"])
+            self.assertIn("No loophalts found",
+                          resp["result"]["content"][0]["text"])
+            self.assertTrue(
+                os.path.isfile(os.path.join(tmp, ".loophalt-cache.json"))
+            )
+
 
 class TestPriority(unittest.TestCase):
     """Fix-first priority ranking (Qualys/Wiz lesson, 2026-12-01)."""
