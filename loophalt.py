@@ -19071,6 +19071,19 @@ def skip_reason(path, max_size_kb=None):
 _rule_errors = []  # (rule_id, path) for every rule that raised this run
 
 
+def _warn_rule_errors():
+    """Make rule failures visible when the user asks for a normal scan."""
+    if not _rule_errors:
+        return
+    examples = "; ".join(
+        f"{rule_id} on {path!r}" for rule_id, path in _rule_errors[:5])
+    remaining = len(_rule_errors) - 5
+    if remaining > 0:
+        examples += f"; and {remaining} more"
+    print(f"loophalt: warning: scan incomplete: {len(_rule_errors)} "
+          f"rule execution error(s): {examples}", file=sys.stderr)
+
+
 def scan_file(path, config=None, max_size_kb=None):
     """Scan one file. Returns a list of Findings.
 
@@ -19157,9 +19170,9 @@ def scan_lines(path, lang, lines, config=None):
             try:
                 findings.extend(func(ctx))
             except Exception as exc:
-                # a broken rule must never kill a scan; the failure is
-                # counted in the JSON summary and, with LOOPHALT_DEBUG
-                # set, reported on stderr (issue #103)
+                # a broken rule must never kill a scan; it is counted
+                # in the JSON summary and makes the final scan status
+                # incomplete. LOOPHALT_DEBUG adds the exception detail.
                 _rule_errors.append((rule_id, path))
                 if os.environ.get("LOOPHALT_DEBUG"):
                     print(f"loophalt: rule {rule_id} raised "
@@ -21354,6 +21367,11 @@ def main(argv=None):
     else:
         scan_roots = getattr(args, "paths", None) or [args.path]
     if args.write_baseline:
+        if _rule_errors:
+            # Never save a baseline from an incomplete scan: it could
+            # permanently omit findings from the rule that failed.
+            _warn_rule_errors()
+            return 2
         try:
             baseline_root = _baseline_root(scan_roots)
         except ValueError as exc:
@@ -21392,6 +21410,7 @@ def main(argv=None):
         print_annotations(findings, args.severity)
     else:
         print_report(findings, color, args.severity)
+    _warn_rule_errors()
     if baseline_hidden:
         print(color.dim(f"{baseline_hidden} finding(s) hidden by baseline"))
     if ignored:
@@ -21467,6 +21486,10 @@ def main(argv=None):
                     continue
         print_fix_dry(findings, files_lines, lang=stdin_lang)
 
+    if _rule_errors:
+        # A severity threshold can suppress findings, but it cannot make
+        # a scan complete when a rule failed to execute.
+        return 2
     if args.fail_on == "never":
         return 0
     bad = any(SEV_ORDER[f._threshold_severity if args.fail_on_explicit
