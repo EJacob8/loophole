@@ -213,7 +213,10 @@ VERSION = "1.4.0"
 # v69: DISP001 now checks Go files (issue #716), so a previously silent
 # reflect MethodByName dispatch on user input is now reported and
 # caches need rescanning.
-CACHE_VERSION = 69
+# v70: CSRF001 now checks Rust files (issue #773), so previously silent
+# axum/actix-web state-changing routes with no CSRF defence are now
+# reported and caches need rescanning.
+CACHE_VERSION = 70
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -11365,7 +11368,7 @@ def _is_app_entrypoint(ctx, start_pat):
 _CSRF_MARKERS = re.compile(
     r"(?i)(csurf|csrf|xsrf|flask_wtf|validate_on_submit|FlaskForm|"
     r"csrf_exempt_check|authenticity_token|SameSiteStrictMode|"
-    r"SameSite\s*=\s*Strict)")
+    r"SameSite\s*=\s*Strict|SameSite\s*::\s*Strict)")
 
 
 def _go_state_changing_registration(code):
@@ -11398,6 +11401,55 @@ def _go_state_changing_registration(code):
     if m:
         return m.group(1) in ("POST", "PUT", "PATCH", "DELETE")
     return True
+
+
+_RS_STATE_CHANGING_METHOD = re.compile(
+    r"(?:\bweb\s*::\s*)?(?:post|put|patch|delete)\s*\(")
+_RS_SAFE_METHOD = re.compile(
+    r"(?:\bweb\s*::\s*)?(?:get|head|options|trace)\s*\(")
+
+
+def _rs_state_changing_registration(code_lines, i):
+    """True when the Rust statement on 1-based line `i` registers a
+    handler that can accept a state-changing request.
+
+    axum: `.route(path, post(h))` / `.route(path, get(h).post(h))` /
+    `.route(path, handler)` — a bare handler accepts every method;
+    actix-web: `.route(path, web::post().to(h))` and friends, plus
+    `web::route()` (any method). A registration restricted to a safe
+    method (get/head/options/trace only) stays silent. Each `.route(`
+    on the line is judged on its own call span (arguments may span
+    lines), so a chained GET route before a POST route does not mask
+    it; the hit lands on the `.route(` line. A statement that merely
+    calls an HTTP client (reqwest `.post(url)`) has no `.route(` and
+    stays silent. A method router held in a variable reads as a bare
+    handler, as in the Go branch.
+    """
+    line = code_lines[i - 1]
+    if ".route(" not in line and "web::route(" not in line:
+        return False
+    text = "\n".join(code_lines[i - 1:i + 11])
+    for m in re.finditer(r"(?:\.route|web\s*::\s*route)\s*\(", line):
+        open_idx = text.find("(", m.start())
+        depth = 0
+        end = None
+        for pos in range(open_idx, len(text)):
+            ch = text[pos]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end = pos
+                    break
+        call = text[open_idx:end + 1] if end is not None \
+            else text[open_idx:]
+        if _RS_STATE_CHANGING_METHOD.search(call):
+            return True
+        if _RS_SAFE_METHOD.search(call):
+            continue
+        return True
+    return False
 
 
 def rule_CSRF001(ctx):
@@ -11482,6 +11534,40 @@ def rule_CSRF001(ctx):
                     "for app entrypoints.)",
                     "Add CSRF token middleware (e.g. gorilla/csrf's "
                     "csrf.Protect) for cookie-authenticated routes, or "
+                    "use SameSite=Lax/Strict cookies plus origin "
+                    "checks."))
+                break
+    elif ctx.lang == "rs":
+        # Rust (issue #773): same heuristic style as the Go branch —
+        # a served axum/actix-web app whose first state-changing
+        # registration has no CSRF defence anywhere in the file fires
+        # once, at that registration. The entrypoint gate is the
+        # server-start patterns HDR001 already uses for Rust (plus a
+        # conventional entrypoint filename, as in the Go branch).
+        if not _is_app_entrypoint(
+                ctx, r"axum\s*::\s*serve\s*\(|axum\s*::\s*Server\s*::\s*"
+                r"(?:bind|from_tcp)\s*\(|axum_server\s*::\s*(?:bind\w*|"
+                r"from_tcp\w*)\s*\(|HttpServer\s*::\s*new\s*\("):
+            return out
+        code_lines = [_code_line(line, "rs") for line in ctx.lines]
+        for i in range(1, len(code_lines) + 1):
+            if _rs_state_changing_registration(code_lines, i):
+                out.append(ctx.hit(
+                    "CSRF001", "medium",
+                    "State-changing routes, no CSRF protection (Rust)",
+                    i,
+                    "This Rust service registers state-changing handlers "
+                    "(axum POST/PUT/DELETE routes, or handlers with no "
+                    "method restriction; actix-web web::post/put/delete "
+                    "routes) but no CSRF defence (a csrf middleware "
+                    "crate, a token check, or SameSite=Strict session "
+                    "cookies) appears anywhere in the file — a malicious "
+                    "page can ride a logged-in victim's session. axum "
+                    "and actix-web have no built-in CSRF defence. "
+                    "(Heuristic; only reported for app entrypoints.)",
+                    "Add CSRF token middleware (e.g. the axum-csrf "
+                    "crate's CsrfConfig, or a token-validation "
+                    "middleware) for cookie-authenticated routes, or "
                     "use SameSite=Lax/Strict cookies plus origin "
                     "checks."))
                 break
@@ -17500,7 +17586,7 @@ RULES = [
     ("XXE001", ("py", "php", "cs"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
     ("ZIP001", ("js", "py", "php", "go", "rb", "cs"), rule_ZIP001),
-    ("CSRF001", ("js", "py", "go", "php"), rule_CSRF001),
+    ("CSRF001", ("js", "py", "go", "php", "rs"), rule_CSRF001),
     ("CSRF002", ("rb",), rule_CSRF002),
     ("UPL001", ("js", "py", "php", "go", "rb", "cs"), rule_UPL001),
     ("REDOS001", ("js", "py", "go", "php", "rb", "rs"), rule_REDOS001),

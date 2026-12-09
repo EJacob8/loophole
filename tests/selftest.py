@@ -375,7 +375,7 @@ EXPECTED = {
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
-                   "SSTI001", "SSH001", "LDAP001", "AUTH001"},
+                   "SSTI001", "SSH001", "LDAP001", "AUTH001", "CSRF001"},
     "Dockerfile_vuln": {"DOCK001", "DOCK002", "DOCK003", "DOCK004", "DOCK005",
                         "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006"},
     "vue_vuln.vue": {"EVAL001"},
@@ -445,7 +445,7 @@ PINNED_MATRIX = {
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
     ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
@@ -2649,7 +2649,8 @@ class TestFixtures(unittest.TestCase):
         that only creates the app and defines routes, and fire once the
         file looks like a served app entrypoint (the app is started, or
         the file is named app/server/index/...). The same gate applies
-        to the Go branch of CSRF001 (issue #79)."""
+        to the Go branch of CSRF001 (issue #79) and the Rust branch
+        (issue #773)."""
         sys.path.insert(0, ROOT)
         import loophalt
         js_bare = ("const express = require('express');\n"
@@ -2678,6 +2679,19 @@ class TestFixtures(unittest.TestCase):
             "\thttp.HandleFunc(\"/submit\", submitForm)\n",
             "\thttp.HandleFunc(\"/submit\", submitForm)\n"
             "\tlog.Fatal(http.ListenAndServe(\":8080\", nil))\n")
+        rs_bare = ("use axum::{Router, routing::{get, post}};\n"
+                   "async fn submit() {}\n"
+                   "async fn show() {}\n"
+                   "fn routes() {\n"
+                   "\tlet app = Router::new().route(\"/submit\", "
+                   "post(submit));\n"
+                   "}\n")
+        rs_started = rs_bare + ("\n#[tokio::main]\nasync fn main() {\n"
+                                "\tlet listener = "
+                                "tokio::net::TcpListener::bind("
+                                "\"127.0.0.1:3000\").await.unwrap();\n"
+                                "\taxum::serve(listener, app).await.unwrap();\n"
+                                "}\n")
         # (suffix, source, entrypoint file name or None, rules expected)
         cases = [
             (".js", js_bare, None, set()),
@@ -2696,6 +2710,14 @@ class TestFixtures(unittest.TestCase):
             (".go", go_bare, None, {"HDR001"}),
             (".go", go_started, None, {"HDR001", "CSRF001"}),
             (".go", go_bare, "main.go", {"HDR001", "CSRF001"}),
+            # Rust: like Go, a bare axum registration fires nothing
+            # until the app is served — but CSRF001 follows the Go
+            # entrypoint rule, so a file named main.rs fires CSRF001
+            # even without a serve call, while HDR001 stays silent
+            # there (its Rust branch needs a server start).
+            (".rs", rs_bare, None, set()),
+            (".rs", rs_started, None, {"HDR001", "CSRF001"}),
+            (".rs", rs_bare, "main.rs", {"CSRF001"}),
         ]
         for suffix, source, name, want in cases:
             if name is None:
@@ -3216,6 +3238,136 @@ class TestFixtures(unittest.TestCase):
                     want, hit_line,
                     "CSRF001 hit the wrong line "
                     f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_csrf001_rs(self):
+        """Issue #773: CSRF001 Rust port — a served axum/actix-web app
+        that registers state-changing handlers fires once, at the first
+        registration; axum post/put/delete, a bare handler, a multi-line
+        .route( and actix web::post/web::delete all count, while
+        GET-only routes, a token-middleware marker, a strict same-site
+        cookie marker, a reqwest client call, a registration named only
+        in a comment, and a routes file that is never served stay
+        silent."""
+        served = ("use axum::{Router, routing::{get, post, put, delete}};\n"
+                  "use actix_web::{web, App, HttpServer};\n\n"
+                  "async fn submit() {}\n"
+                  "async fn show() {}\n"
+                  "async fn update() {}\n"
+                  "async fn remove() {}\n\n")
+        axum_serve = ("\n#[tokio::main]\nasync fn main() {\n"
+                      "\tlet listener = tokio::net::TcpListener::bind("
+                      "\"127.0.0.1:3000\").await.unwrap();\n"
+                      "\taxum::serve(listener, app).await.unwrap();\n}\n")
+        actix_serve = ("\n#[actix_web::main]\nasync fn main() -> "
+                       "std::io::Result<()> {\n"
+                       "\tHttpServer::new(|| App::new())\n"
+                       "\t\t.bind(\"127.0.0.1:8080\")?\n"
+                       "\t\t.run()\n"
+                       "\t\t.await\n}\n")
+        # (source, text the single hit must land on, or None = silent)
+        cases = [
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/submit\", post(submit));\n"
+             "}\n" + axum_serve,
+             ".route(\"/submit\", post(submit))"),
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/update\", "
+             "get(show).put(update));\n}\n" + axum_serve,
+             ".route(\"/update\", get(show).put(update))"),
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/legacy\", submit);\n}\n"
+             + axum_serve,
+             ".route(\"/legacy\", submit)"),
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\n"
+             "\t\t\"/multi\",\n"
+             "\t\tpost(submit),\n"
+             "\t);\n}\n" + axum_serve,
+             ".route("),
+            (served + "fn routes() {\n"
+             "\tlet app = App::new().route(\"/submit\", "
+             "web::post().to(submit));\n}\n" + actix_serve,
+             ".route(\"/submit\", web::post().to(submit))"),
+            (served + "fn routes() {\n"
+             "\tlet app = web::resource(\"/remove\")"
+             ".route(web::delete().to(remove));\n}\n" + actix_serve,
+             ".route(web::delete().to(remove))"),
+            # a chained GET route before a POST route does not mask it
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/info\", get(show))"
+             ".route(\"/submit\", post(submit));\n}\n" + axum_serve,
+             ".route(\"/submit\", post(submit))"),
+            # GET-only routes stay silent
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/info\", get(show));\n"
+             "\tlet actix = App::new().route(\"/info\", "
+             "web::get().to(show));\n}\n" + axum_serve,
+             None),
+            # token middleware marker covers the whole file
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/submit\", post(submit))"
+             ".layer(CsrfConfig::new());\n}\n" + axum_serve,
+             None),
+            # strict same-site session cookie marker covers the file
+            (served + "fn session() {\n"
+             "\tlet cookie = Cookie::build(\"session\", \"abc\")\n"
+             "\t\t.same_site(SameSite::Strict)\n"
+             "\t\t.http_only(true).secure(true).finish();\n}\n\n"
+             "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/submit\", post(submit));\n"
+             "}\n" + axum_serve,
+             None),
+            # a reqwest client call is not a route registration
+            (served + "async fn fetch() {\n"
+             "\tlet client = reqwest::Client::new();\n"
+             "\tlet _r = client.post(\"https://example.com/submit\")"
+             ".send().await.unwrap();\n}\n\n"
+             "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/\", get(show));\n}\n"
+             + axum_serve,
+             None),
+            # a registration named only in a comment stays silent
+            (served + "fn routes() {\n"
+             "\t// .route(\"/submit\", post(submit)) is planned, "
+             "not wired yet\n"
+             "\tlet app = Router::new().route(\"/\", get(show));\n}\n"
+             + axum_serve,
+             None),
+            # routes file that is never served: no entrypoint
+            (served + "fn routes() {\n"
+             "\tlet app = Router::new().route(\"/submit\", post(submit));\n"
+             "}\n",
+             None),
+        ]
+        for source, want in cases:
+            findings = self._scan_source(source, ".rs")
+            hits = [f for f in findings if f["rule_id"] == "CSRF001"]
+            lines = source.splitlines()
+            if want is None:
+                self.assertEqual(
+                    hits, [],
+                    "CSRF001 must stay silent, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+            else:
+                self.assertEqual(
+                    len(hits), 1,
+                    "CSRF001 must fire exactly once, got "
+                    f"{[(f['rule_id'], f['line']) for f in hits]}:\n{source}")
+                hit_line = lines[hits[0]["line"] - 1]
+                self.assertIn(
+                    want, hit_line,
+                    "CSRF001 hit the wrong line "
+                    f"(want {want!r} on {hit_line!r}):\n{source}")
+        # Fixture lines: CSRF001 fires exactly once on rs_vuln.rs, at
+        # the first new registration, and never on rs_clean.rs.
+        _code, findings = scan(os.path.join(FIX, "rs_vuln.rs"))
+        hits = [f for f in findings if f["rule_id"] == "CSRF001"]
+        self.assertEqual([f["line"] for f in hits], [288],
+                         "CSRF001 must fire exactly once on rs_vuln.rs")
+        _code, findings = scan(os.path.join(FIX, "rs_clean.rs"))
+        self.assertEqual([f for f in findings if f["rule_id"] == "CSRF001"],
+                         [],
+                         "CSRF001 must stay silent on rs_clean.rs")
 
     def test_csrf001_php(self):
         """Issue #165: CSRF001 PHP port — a PHP POST handler with no
@@ -11626,14 +11778,15 @@ class TestCache(unittest.TestCase):
         AUTH001 was ported to Rust (issue #775), and to 67 when
         CMD003 learned literal-assigned command
         variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474), and to 69 when
-        DISP001 was ported to Go (issue #716); the version-3
+        DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 69,
-                         "CACHE_VERSION must be 69 after the "
-                         "DISP001 Go port (issue #716) landed on top of the "
-                         "ZIP001 C# port (issue #474) landed on top of the CMD003 "
+        self.assertEqual(loophalt.CACHE_VERSION, 70,
+                         "CACHE_VERSION must be 70 after the CSRF001 Rust port "
+                         "(issue #773) landed on top of the DISP001 Go port "
+                         "(issue #716) landed on top of the ZIP001 C# port "
+                         "(issue #474) landed on top of the CMD003 "
                          "literal-assigned command variables fix (issue #391) "
                          "landed on top of the AUTH001 Rust port (issue #775) "
                          "landed on top of the DISP001 Python port (issue #359) "
