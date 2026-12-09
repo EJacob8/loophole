@@ -238,6 +238,10 @@ CACHE_VERSION = 75
 # == / .Equals() comparisons of secrets are now reported and caches
 # need rescanning.
 CACHE_VERSION = 76
+# v77: XPATH001 now checks Rust files (issue #837), so previously silent
+# sxd-xpath evaluate_xpath / Factory builds over user-built expressions
+# are now reported and caches need rescanning.
+CACHE_VERSION = 77
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -13542,6 +13546,235 @@ _CS_XPATH_CALL_RE = re.compile(
     r"(SelectSingleNode|SelectNodes|Select|Evaluate)\s*\(")
 
 
+_RS_XPATH_GATE_RE = re.compile(r"\bsxd_(?:xpath|document)\b")
+_RS_XPATH_FACTORY_VAR_RE = re.compile(
+    r"\blet\s+(?:mut\s+)?([A-Za-z_]\w*)\s*(?::[^=;]+)?=\s*"
+    r"(?:sxd_xpath\s*::\s*)?Factory\s*::\s*new\s*\(")
+_RS_XPATH_RAW_STR_RE = re.compile(r'r(#*)"(?:[^"]|"(?!#))*"#*\Z', re.S)
+
+
+def _xpath_rs(ctx):
+    """Rust XPath injection via sxd-xpath (issue #837).
+
+    Sinks are `evaluate_xpath(doc, expr)` (the expression is the
+    second argument) and `Factory` builds — `Factory::build(expr)`,
+    `Factory::new().build(expr)`, or `.build(expr)` on a variable
+    assigned from `Factory::new()` (or a plainly named factory).
+    The file must use sxd-xpath / sxd-document first, mirroring the
+    Python branch's lxml gate, so an unrelated `.build(` elsewhere
+    never counts. The judgement mirrors the Rust SSTI branch: a
+    literal (or literal-only concatenation) stays silent; a tainted
+    variable, a direct `format!` that interpolates, a `+`
+    concatenation, or a variable built that way before the sink
+    fires. A `format!` with no `{}` placeholder is a fixed
+    expression, and a variable reassigned to a constant before the
+    sink is no longer a built expression.
+    """
+    out = []
+    rs_code = [_code_line(l, "rs") for l in ctx.lines]
+    if not any(_RS_XPATH_GATE_RE.search(l) for l in rs_code):
+        return out
+    factory_vars = set()
+    for cl in rs_code:
+        for m in _RS_XPATH_FACTORY_VAR_RE.finditer(cl):
+            factory_vars.add(m.group(1))
+    build_pats = [r"(?:\bFactory\s*::\s*build"
+                  r"|\bFactory\s*::\s*new\s*\(\s*\)\s*\.\s*build"
+                  r"|\b(?:xpath_)?factory\s*\.\s*build)"]
+    if factory_vars:
+        build_pats.append(
+            r"\b(?:" + "|".join(re.escape(v)
+                                 for v in sorted(factory_vars))
+            + r")\s*\.\s*build")
+    sinks = [(r"\bevaluate_xpath", 1, "evaluate_xpath")]
+    sinks += [(p, 0, "build") for p in build_pats]
+
+    def literal_expr(text, literal_vars):
+        """True if text is a fixed string: a literal, a literal-only
+        concatenation, or a variable holding one."""
+        t = text.strip().rstrip(";").strip().lstrip("&").strip()
+        m_view = re.match(
+            r"^([A-Za-z_]\w*)\s*\.\s*(?:as_str|as_ref)\s*\(\s*\)$", t)
+        if m_view:
+            t = m_view.group(1)
+        if re.fullmatch(r"[A-Za-z_]\w*", t):
+            return t in literal_vars
+        if re.fullmatch(r"'(?:\\.|[^'\\])'", t):
+            return True
+        fixed = re.sub(r"\.(?:to_string|to_owned)\s*\(\s*\)", "", t)
+        return ((is_string_literal(t) and is_single_string_literal(t))
+                or _RS_XPATH_RAW_STR_RE.match(t) is not None
+                or _fixed_string_expression(fixed, "rs"))
+
+    def built_vars_asof(lineno, sink_start):
+        """Vars holding a dynamically built string at the sink.
+
+        Replays assignments and string mutations in order:
+        a format!/concat assignment (or a copy of a built var)
+        marks the var built, a plain reassignment clears it, and
+        push_str / push / += / write! with a non-literal argument
+        builds it (appending a literal changes nothing). The
+        sink line itself counts only up to the sink, so a
+        same-line reassignment before the sink is honoured.
+        """
+        built = set()
+        literal_vars = set()
+        upto = rs_code[:lineno - 1] + [rs_code[lineno - 1][:sink_start]]
+        for code in upto:
+            for pat in ASSIGN_PATTERNS["rs"]:
+                m = _assign_match(code, pat, "rs")
+                if not m:
+                    continue
+                var, rhs = m.group(1), m.group(2)
+                rhs_bare = rhs.strip().rstrip(";").strip().lstrip("&")
+                if _rs_rhs_built(rhs) or (
+                        re.fullmatch(r"[A-Za-z_]\w*", rhs_bare)
+                        and rhs_bare in built):
+                    built.add(var)
+                    literal_vars.discard(var)
+                elif literal_expr(rhs, literal_vars):
+                    literal_vars.add(var)
+                    built.discard(var)
+                else:
+                    built.discard(var)
+                    literal_vars.discard(var)
+                break
+            for m in re.finditer(
+                    r"\b([A-Za-z_]\w*)\s*\.\s*push(?:_str)?\s*\(", code):
+                args = call_args(code[m.start():], r"\bpush(?:_str)?",
+                                 lang="rs")
+                if args is not None and not literal_expr(
+                        _first_arg(args), literal_vars):
+                    built.add(m.group(1))
+                    literal_vars.discard(m.group(1))
+            for m in re.finditer(
+                    r"\b([A-Za-z_]\w*)\s*\+=\s*([^;]+);", code):
+                if not literal_expr(m.group(2), literal_vars):
+                    built.add(m.group(1))
+                    literal_vars.discard(m.group(1))
+            for m in re.finditer(r"\bwrite(?:ln)?!\s*\(", code):
+                args = call_args(code[m.start():], r"\bwrite(?:ln)?!",
+                                 lang="rs")
+                if args is None:
+                    continue
+                parts = _split_top_level_args(args)
+                if len(parts) < 2:
+                    continue
+                target = parts[0].strip().lstrip("&").strip()
+                target = target.removeprefix("mut ").strip()
+                fmt = parts[1]
+                if re.fullmatch(r"[A-Za-z_]\w*", target) and (
+                        "{" in fmt or not literal_expr(fmt, literal_vars)):
+                    built.add(target)
+                    literal_vars.discard(target)
+        return built
+    hit_lines = set()
+    for i, code in enumerate(rs_code, 1):
+        for pat, arg_idx, sink in sinks:
+            if i in hit_lines:
+                break
+            sink_starts = [m.start() for m in re.finditer(pat, code)
+                           if not _in_string(code, m.start(), "rs")]
+            if not sink_starts:
+                continue
+            for args in _iter_call_args(ctx.lines, i, pat):
+                parts = _split_top_level_args(args)
+                if arg_idx >= len(parts):
+                    continue
+                expr = parts[arg_idx].strip()
+                bare = expr.lstrip("&").strip()
+                if bare.startswith("*"):
+                    bare = bare[1:].strip()
+                # Parentheses around the whole expression (&(expr),
+                # &("//user".to_string() + "[active]")) hide both the
+                # variable and the literal-only shape; unwrap them
+                # (depth counted on string-stripped text).
+                while bare.startswith("(") and bare.endswith(")"):
+                    depth = 0
+                    wraps = True
+                    stripped = _strip_strings(bare)
+                    for pos, ch in enumerate(stripped):
+                        if ch == "(":
+                            depth += 1
+                        elif ch == ")":
+                            depth -= 1
+                            if depth == 0 and pos < len(stripped) - 1:
+                                wraps = False
+                                break
+                    if not wraps or depth != 0:
+                        break
+                    bare = bare[1:-1].strip().lstrip("&").strip()
+                # content-preserving views of a built variable:
+                # expr.as_str() / expr.as_ref()
+                m_view = re.match(
+                    r"^([A-Za-z_]\w*)\s*\.\s*(?:as_str|as_ref)\s*\(\s*\)$",
+                    bare)
+                if m_view:
+                    bare = m_view.group(1)
+                # A literal expression (plain, raw, or a concatenation
+                # of literals only) cannot carry input.
+                fixed_src = re.sub(
+                    r"\.(?:to_string|to_owned)\s*\(\s*\)", "", bare)
+                if (is_string_literal(bare)
+                        and is_single_string_literal(bare)) \
+                        or _RS_XPATH_RAW_STR_RE.match(bare) \
+                        or _fixed_string_expression(fixed_src, "rs"):
+                    continue
+                taint_var, taint_src = ctx.flow(expr, i)
+                # A direct format! counts only when it interpolates
+                # or takes tainted input; format!("...") with no {}
+                # is a fixed expression, not a build. A format! over
+                # a variable template stays a build — its contents
+                # are unknown (same call as _rs_rhs_built).
+                fmt_direct = False
+                if "format!" in expr:
+                    m_fmt = re.search(
+                        r'format!\s*\(\s*r?(#*)"((?:[^"\\]|\\.)*)"',
+                        expr)
+                    fmt_direct = (m_fmt is None
+                                  or "{" in m_fmt.group(2)
+                                  or taint_var is not None
+                                  or taint_src is not None)
+                formatted = bare in ctx.formatted_asof(i)
+                if formatted and not (taint_var or taint_src) \
+                        and re.fullmatch(r"[A-Za-z_]\w*", bare):
+                    # formatted_asof replays whole lines, so a
+                    # reassignment to a constant earlier on the
+                    # sink's own line is invisible to it; the last
+                    # assignment before the sink decides.
+                    assigns = list(re.finditer(
+                        r"\b" + re.escape(bare)
+                        + r"\s*(?::[^=;]+)?=(?!=)\s*([^;]+);",
+                        code[:sink_starts[0]]))
+                    if assigns and not _rs_rhs_built(assigns[-1].group(1)):
+                        formatted = False
+                dynamic = (fmt_direct
+                           or re.search(
+                               r'"\s*\+\s*|\+\s*"|'
+                               r'\.(?:to_string|to_owned)\s*\(\s*\)\s*\+',
+                               expr) is not None
+                           or formatted
+                           or bare in built_vars_asof(i, sink_starts[0]))
+                if dynamic or taint_var or taint_src:
+                    out.append(ctx.hit(
+                        "XPATH001", "high",
+                        "XPath injection via user input", i,
+                        "Building an XPath expression from raw input "
+                        "lets attackers break out of a string literal "
+                        "(' or '1'='1) and read arbitrary nodes — the "
+                        "same injection shape as SQLi, against an XML "
+                        "document.",
+                        "Use a fixed XPath expression and pass values "
+                        "as bound variables through the XPath context "
+                        "instead of formatting input into the "
+                        "expression; validate values against an "
+                        "allowlist.",
+                        taint=_taint_note(taint_var, taint_src, sink)))
+                    hit_lines.add(i)
+                    break
+    return out
+
+
 def rule_XPATH001(ctx):
     """XPath expression built from user input (fixes #161)."""
     out = []
@@ -13569,6 +13802,8 @@ def rule_XPATH001(ctx):
             for m in _CS_XPATH_NAV_VAR.finditer(cl):
                 xpath_nav_vars.add(m.group(1))
         sink_pat = None
+    elif ctx.lang == "rs":
+        return _xpath_rs(ctx)
     else:
         return out
     for i, line in enumerate(ctx.lines, 1):
@@ -17979,7 +18214,7 @@ RULES = [
     ("KUB002", ("yaml",), rule_KUB002),
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
-    ("XPATH001", ("js", "py", "php", "rb", "cs"), rule_XPATH001),
+    ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
 
 ]
 
