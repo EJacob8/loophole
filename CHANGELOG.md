@@ -44,6 +44,14 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   selftest; `scan --rules` lists XSS005 with `js,go,py`;
   `CACHE_VERSION` 74.
 
+- **ZIP001 ported to C# (fixes #474)** — `ZipFile.ExtractToDirectory(...)` now fires ZIP001 (high, CWE-22) once per bulk extraction, and `ZipArchiveEntry.ExtractToFile(...)` fires when its target path is built from the entry name — `entry.FullName` directly, through a variable, via interpolation, from a `ZipArchiveEntry` parameter, or via `GetEntry` / `Entries.First` / index. A file that resolves each entry with `Path.GetFullPath` and checks `StartsWith(destDir)`, an entry-name `Contains("..")` rejection, `entry.Name` alone, and a fixed destination stay silent. C# fixtures extended and covered by selftest; `scan --rules` lists ZIP001 with `js,py,php,go,rb,cs`; `CACHE_VERSION` 68.
+
+- **CRLF001 ported to C# (fixes #777)** — `Response.Headers.Add` / `Append` (including via `HttpContext.Response`) and the `Response.Headers["X-..."] = value` indexer form now fire CRLF001 (medium, CWE-113) when the value is tainted, built by concatenation/interpolation, or a direct request value. A fixed literal value stays silent. C# fixtures extended and covered by selftest; `scan --rules` lists CRLF001 with `js,py,php,rb,cs`.
+
+- **LDAP001 ported to Rust (fixes #707)** — `ldap3` / `LdapConn` `.search(` / `.search_ext(` calls whose filter argument is user input now fire LDAP001 (high, CWE-90), including multi-line calls and filters held in a variable resolved via the `let` binding. A static filter string, a variable holding a literal, and a sink named only in a comment or a string stay silent. Rust fixtures extended and covered by selftest; `scan --rules` lists LDAP001 with `js,py,php,rb,cs,rs`.
+
+- **CMP001 ported to Ruby (fixes #286)** — secret `==` comparisons in Ruby (`token == params[:token]`) now fire CMP001 (medium, CWE-208); the guidance points to `ActiveSupport::SecurityUtils.secure_compare` / `Rack::Utils.secure_compare`. `secure_compare` and a non-secret `==` stay silent. Ruby fixtures extended and covered by selftest; `scan --rules` lists CMP001 with `js,py,go,php,rb`.
+
 - **SEC007 ported to Ruby (fixes #719)** — `Net::HTTP.*`, `URI.open`,
   `HTTParty.*`, `RestClient.*` and `Faraday.*` calls now fire SEC007
   (medium, CWE-598) when the URL carries a credential query parameter
@@ -961,6 +969,8 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 ### Fixes
 
 - **Top-level `--help` and module docstring now list the full language scope (fixes #786)** — both still said "JS/TS, Python, Go and PHP" even though the scanner also covers Ruby, Rust, C# and Dockerfiles, plus Terraform and Kubernetes manifests. The `--help` description and the module docstring now match the README's scope, and a selftest pins both against the four-language wording.
+
+- **pyproject.toml description now lists C# (fixes #787)** — the package description now reads "Zero-dependency static security scanner for JS/TS, Python, Go, PHP, Ruby, Rust, C#, Terraform, Kubernetes and Dockerfiles - 123 rules, ...", matching `action.yml` and the README, which already listed C#. Rule count 123 unchanged.
 
 - **CMD003 allowlist recognition (Go)** — the high-severity
   tainted-arg variant no longer fires when the argument was first
