@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.DirectoryServices;
 using System.IdentityModel.Tokens.Jwt;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -67,7 +68,6 @@ public class Clean
         var first = args[0];
         Console.WriteLine(input);
         Console.WriteLine(first);
-
         // NOSQL001 clean (issue #473): literal filter only, no user input
         var client = new MongoClient("mongodb://localhost");
         var users = client.GetDatabase("app").GetCollection<User>("users");
@@ -88,6 +88,19 @@ public class Clean
         using var searcher = new DirectorySearcher(entry);
         searcher.Filter = "(objectClass=user)";
         var ldapResult = searcher.FindOne();
+
+        // Guarded extraction: each entry's resolved path is checked
+        // against the destination before writing (ZIP001 stays silent).
+        var destDir = "/tmp/unpacked";
+        using (var archive = ZipFile.OpenRead("upload.zip"))
+        {
+            foreach (var entry in archive.Entries)
+            {
+                var target = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+                if (!target.StartsWith(Path.GetFullPath(destDir) + Path.DirectorySeparatorChar)) continue;
+                entry.ExtractToFile(target);
+            }
+        }
     }
 
     public void ConfigureApp(string[] args)
