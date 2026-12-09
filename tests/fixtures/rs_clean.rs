@@ -86,6 +86,14 @@ fn explicit_cors() {
     let _cors = CorsLayer::new().allow_origin("https://app.example.com"); // CORS001-safe
 }
 
+// Issue #782: an explicit origin list combined with credentials stays
+// clean (CORS002-safe) — only a wildcard / reflected origin fires.
+fn explicit_cors_with_credentials() {
+    let _cors = CorsLayer::new()
+        .allow_origin(["https://app.example.com".parse().unwrap()])
+        .allow_credentials(true); // CORS002-safe
+}
+
 fn verify_jwt(token: &str, key: &DecodingKey) {
     let _data = decode::<Claims>(token, key, &Validation::default()); // JWT002-safe
 }
@@ -217,4 +225,17 @@ fn auth001_routes_safe() {
     let _ok6 = web::scope("/admin").wrap(AuthMiddleware).route("/users", web::get().to(list_users));
     let _ok7 = Router::new().route("/home", get(list_users));
     let _ = (_ok1, _ok2, _ok3, _ok4, _ok5, _ok6, _ok7);
+}
+
+// State-changing routes with a defence (issue #773): a token
+// middleware layer covers the axum routes, and a strict same-site
+// session cookie covers the actix route — both stay silent.
+fn state_changing_routes_safe() {
+    let _app = Router::new()
+        .route("/submit", post(submit_form))
+        .layer(CsrfConfig::new());
+    let _actix_submit = App::new().route("/submit", web::post().to(submit_form));
+    let _cookie = Cookie::build("session", "abc")
+        .same_site(SameSite::Strict).http_only(true).secure(true).finish();
+    let _ = (_app, _actix_submit, _cookie);
 }

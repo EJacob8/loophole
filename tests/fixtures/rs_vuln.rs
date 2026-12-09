@@ -275,3 +275,45 @@ fn auth001_routes() {
     let _static = Router::route("/admin/users", get(list_users)); // AUTH001
     let _ = (_app, _app2, _nested, _actix, _res, _logs, _static);
 }
+
+// State-changing axum / actix-web routes with no token defence
+// (issue #773): a POST route, a PUT route, a bare-handler route and
+// an actix web::post route — the rule fires once, at the first
+// registration. A multi-line route whose arguments span lines fires
+// on its opening line.
+async fn submit_form() {}
+async fn update_form() {}
+async fn remove_form() {}
+fn state_changing_routes() {
+    let _app = Router::new().route("/submit", post(submit_form));
+    let _app2 = Router::new().route("/update", put(update_form));
+    let _app3 = Router::new().route("/remove", delete(remove_form));
+    let _app4 = Router::new().route("/legacy", submit_form);
+    let _actix_submit = App::new().route("/submit", web::post().to(submit_form));
+    let _multi = Router::new().route(
+        "/multi",
+        post(submit_form),
+    );
+    let _ = (_app, _app2, _app3, _app4, _actix_submit, _multi);
+}
+
+// Issue #782: CORS002 ported to Rust — tower-http layer reflects any
+// Origin, and a permissive layer / credentials combined with a
+// wildcard origin.
+fn cors_reflect_any_origin() {
+    let _cors = CorsLayer::new().allow_origin(Any); // CORS002
+}
+
+fn cors_permissive_layer() {
+    let _cors = CorsLayer::permissive(); // CORS002
+}
+
+fn cors_mirror_origin() {
+    let _cors = CorsLayer::new().allow_origin(AllowOrigin::mirror()); // CORS002
+}
+
+fn cors_credentials_wildcard() {
+    let _cors = CorsLayer::new()
+        .allow_origin(Any) // CORS002
+        .allow_credentials(true); // CORS002
+}
