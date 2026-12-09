@@ -463,3 +463,20 @@ def dispatch_dunder(request):
     obj.__setattr__(method, 1)  # DISP001
     get = operator.attrgetter(method)  # DISP001
     return get
+
+
+def render_markup_formatted(user_input):
+    return Markup("<b>{}</b>").format(user_input)  # XSS005 (formatted user data)
+
+
+def render_markup_concat(request):
+    name = request.args.get("name")  # tainted
+    return Markup("<h1>" + name + "</h1>")  # XSS005 (dynamic concatenation)
+
+
+def render_markup_fstring(request):
+    return Markup(f"<p>{request.args.get('q')}</p>")  # XSS005 (f-string)
+
+
+def render_markup_direct(user_input):
+    return markupsafe.Markup(user_input)  # XSS005 (tainted argument)

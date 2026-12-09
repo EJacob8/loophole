@@ -324,3 +324,24 @@ def dispatch_literal_named(obj, request):
     # A literal that merely spells a tainted variable's name is inert text.
     method = request.args.get("method")  # tainted
     return getattr(obj, "method")  # DISP001-safe: literal, not the variable
+
+
+def render_markup_static():
+    return Markup("<b>static</b>")  # XSS005-safe: literal string marked safe
+
+
+def render_markup_escaped(user_input):
+    return Markup(escape(user_input))  # XSS005-safe: escaped first
+
+
+def render_markup_escaped_format(user_input):
+    return Markup("<b>{}</b>").format(escape(user_input))  # XSS005-safe: escaped arg
+
+
+def render_markup_literal_format():
+    return Markup("<b>{}</b>").format("static")  # XSS005-safe: literal format arg
+
+
+def render_markup_commented(user_input):
+    # A Markup call on user_input would be XSS005: sink in a comment is inert.
+    return "ok"
