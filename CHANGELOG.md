@@ -6,6 +6,27 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DISP001 ported to Go (fixes #716)** — reflect `MethodByName(...)`
+  now fires DISP001 (high, CWE-470) when the method name is user input:
+  a tainted variable, a direct request source
+  (`v.MethodByName(r.FormValue("op"))`), a concatenation, or an
+  `fmt.Sprintf` build. `MethodByName` turns a string into a method
+  call, so a user-controlled name hands the attacker every exported
+  method on the value. A literal name stays silent, as does a name
+  checked against an allowlist before the sink — a map / comma-ok /
+  `slices.Contains` exit guard, an enclosing positive guard, a
+  `switch` with an exiting default or a literal case around the sink,
+  or a name read from a `map[string]string` literal with only literal
+  values. A sink inside the rejection branch, a guard after the sink,
+  a reassignment after the guard (including one on the sink's own
+  line), an exit guard nested in another conditional, a literal
+  switch case reached by `fallthrough`, an `||`-weakened comma-ok
+  guard, and an allowlist built from request input still fire; the
+  guard scans are bounded to the enclosing function so crafted
+  guard-heavy files cannot stall the scan. Go fixtures extended
+  and covered by selftest; `scan --rules` lists DISP001 with
+  `rb,php,py,go`; `CACHE_VERSION` 69.
+
 - **AUTH001 ported to Rust (fixes #775)** — axum `Router::route` / `.route` and actix-web `web::scope` / `web::resource` routes under /admin (or similar) now fire AUTH001 (medium, CWE-306) when no auth middleware covers them: a route on a plain router, a multi-line chain, a nested router mounted under /admin via `.nest`, and an actix scope/resource all fire. The same route stays silent under an auth layer (chained after or before the route, on the method router, on the router variable, or as a trailing router layer), under an actix `.wrap`, and on a public path; a trailing comment naming auth is not middleware. Rust fixtures extended and covered by selftest; `scan --rules` lists AUTH001 with `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 66.
 
 - **DBG001 ported to C# (fixes #783)** — `app.UseDeveloperExceptionPage()`
