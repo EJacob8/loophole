@@ -426,3 +426,17 @@ end
 if api_key == request.headers['X-Api-Key'] # CMP001 (secret compared with ==)
   render json: { ok: true }
 end
+
+# --- Issue #719: SEC007 credential in URL query string (Ruby) ---
+sec007_key = "<redacted>"
+sec007_url = "https://api.example.com/data?api_key=#{sec007_key}"
+Net::HTTP.get(URI(sec007_url)) # SEC007 (variable behind URI wrapper)
+HTTParty.get("https://api.example.com/data?token=#{params[:token]}", timeout: 10) # SEC007 (interpolation)
+RestClient.get("https://api.example.com/data?password=<redacted>") # SEC007 (literal shape)
+Faraday.get("https://api.example.com/data?api_key=" + sec007_key) # SEC007 (concatenation)
+URI.open("https://api.example.com/data?secret=<redacted>") # SEC007 (URI.open)
+HTTParty.get "https://api.example.com/data?token=#{params[:token]}" # SEC007 (command-style, no parens)
+RestClient.get(
+  "https://api.example.com/data?password=<redacted>") # SEC007 (URL on next line)
+@sec007_url = "https://api.example.com/data?token=#{params[:token]}"
+Net::HTTP.get(URI(@sec007_url)) # SEC007 (instance-variable URL)

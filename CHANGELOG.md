@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **SEC007 ported to Ruby (fixes #719)** — `Net::HTTP.*`, `URI.open`,
+  `HTTParty.*`, `RestClient.*` and `Faraday.*` calls now fire SEC007
+  (medium, CWE-598) when the URL carries a credential query parameter
+  (`?api_key=` / `?token=` / `?password=` ...), including a URL built in
+  a variable behind `URI(...)`. A credential in an Authorization header,
+  a non-sensitive query parameter and a POST-body credential stay
+  silent. Ruby fixtures extended and covered by selftest;
+  `scan --rules` lists SEC007 with `py,js,rb`; `CACHE_VERSION` 73.
+
 - **DISP001 ported to Go (fixes #716)** — reflect `MethodByName(...)`
   now fires DISP001 (high, CWE-470) when the method name is user input:
   a tainted variable, a direct request source

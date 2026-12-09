@@ -221,7 +221,11 @@ VERSION = "1.4.0"
 # setups are now reported and caches need rescanning.
 # v72: concatenated literals no longer hide dynamic command/path/URL
 # input, and command rules retain local shell-quoting proofs (#724/#725).
-CACHE_VERSION = 72
+CACHE_VERSION = 72# v73: SEC007 now checks Ruby files (issue #719), so previously silent
+# Net::HTTP / URI.open / HTTParty / RestClient / Faraday calls whose URL
+# carries a credential query parameter are now reported and caches need
+# rescanning.
+CACHE_VERSION = 73
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -16245,8 +16249,8 @@ _SEC007_PARAM = re.compile(  # loophalt: skip=SEC005
     r"api[_-]?secret|auth[_-]?token|access[_-]?token|secret[_-]?key|"
     r"client[_-]?secret|authorization|credential|private[_-]?key)=")
 
-# Outbound HTTP client calls (the SSRF001 sink shapes, py + js only
-# for the first version — go/php/cs/rb/rs are follow-ups, issue #571).
+# Outbound HTTP client calls (the SSRF001 sink shapes; Ruby mirrors
+# the SSRF001 Ruby list, minus URI.parse, which only builds a URI).
 # The legacy `request(` shape is left out: its SSRF001 pattern only
 # matches when the URL literal starts with http, which the param
 # check below does not need.
@@ -16257,6 +16261,13 @@ _SEC007_SINKS = {
     "js": [r"(?<![\w.])fetch\s*\(",
            r"axios\.(get|post|request)\s*\(",
            r"(?<![\w.])https?\.(get|request)\s*\("],
+    # Ruby patterns carry no trailing paren: _rb_call_args adds it
+    # for parenthesised calls and also yields command-style calls.
+    "rb": [r"Net::HTTP\.(get|post|put|delete|head|request)",
+           r"URI\.open",
+           r"HTTParty\.(get|post|put|delete|patch|head)",
+           r"RestClient\.(get|post|put|delete|patch)",
+           r"Faraday\.(get|post|put|delete|patch)"],
 }
 
 
@@ -16276,9 +16287,15 @@ def _sec007_url_expr(lines, sink_lineno, sink_prefix, url_arg):
     expr = url_arg.strip()
     if not expr:
         return None
+    # Ruby Net::HTTP takes a URI object: Net::HTTP.get(URI(url)).
+    # Unwrap URI(...) / URI.parse(...) so a variable URL behind the
+    # wrapper resolves like a bare variable argument.
+    m_uri = re.fullmatch(r"URI(?:\.parse)?\s*\((.*)\)", expr, re.S)
+    if m_uri:
+        expr = m_uri.group(1).strip()
     if _SEC007_PARAM.search(expr):
         return expr
-    m = re.fullmatch(r"[A-Za-z_$][\w$.]*", expr)
+    m = re.fullmatch(r"@{0,2}[A-Za-z_$][\w$.]*", expr)
     if not m:
         return None
     var = m.group(0)
@@ -16302,18 +16319,33 @@ def rule_SEC007(ctx):
     out = []
     for i, line in enumerate(ctx.lines, 1):
         for pat in _SEC007_SINKS[ctx.lang]:
-            m = re.search(pat, line)
-            if not m:
-                continue
-            fname = re.sub(r"\s*\($", "", m.group(0))
-            args = call_args(line, re.escape(fname), lang=ctx.lang)
-            if args is None:
-                continue
+            if ctx.lang == "rb":
+                # Ruby-aware collection: comment-stripped lines (a
+                # commented-out call never fires), parenthesised
+                # calls across lines, and command-style calls
+                # without parens.
+                calls = list(_rb_call_args(ctx, i, pat))
+                if not calls:
+                    continue
+                m, args = calls[0]
+                fname = m.group(0)
+                code_lines = ctx._rb_code_lines
+                prefix = code_lines[i - 1][:m.start()]
+            else:
+                m = re.search(pat, line)
+                if not m:
+                    continue
+                fname = re.sub(r"\s*\($", "", m.group(0))
+                args = call_args(line, re.escape(fname), lang=ctx.lang)
+                if args is None:
+                    continue
+                code_lines = ctx.lines
+                prefix = line[:m.start()]
             parts = _split_top_level_args(args)
             if not parts:
                 continue
             url_expr = _sec007_url_expr(
-                ctx.lines, i, line[:m.start()], parts[0])
+                code_lines, i, prefix, parts[0])
             if url_expr is None:
                 continue
             pm = _SEC007_PARAM.search(url_expr)
@@ -17796,7 +17828,7 @@ RULES = [
     ("DISP001", ("rb", "php", "py", "go"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
-    ("SEC007", ("py", "js"), rule_SEC007),
+    ("SEC007", ("py", "js", "rb"), rule_SEC007),
     ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
