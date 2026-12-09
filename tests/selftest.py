@@ -14474,22 +14474,25 @@ class TestMcpServer(unittest.TestCase):
 
     def test_scan_tool_supports_config_cache_max_size_jobs(self):
         with tempfile.TemporaryDirectory() as tmp:
-            skip_dir = os.path.join(tmp, "vendor")
+            skip_dir = os.path.join(tmp, "custom_skip")
             os.makedirs(skip_dir)
             with open(os.path.join(skip_dir, "bad.py"), "w") as fh:
+                fh.write('import os\nos.system("ping " + host)\n')
+            with open(os.path.join(tmp, "big_vuln.py"), "w") as fh:
+                fh.write("# " + ("x" * 1500) + "\n")
                 fh.write('import os\nos.system("ping " + host)\n')
             with open(os.path.join(tmp, "clean.py"), "w") as fh:
                 fh.write("def ok():\n    return 1\n")
             with open(os.path.join(tmp, "custom.json"), "w") as fh:
-                json.dump({"exclude": ["vendor"]}, fh)
+                json.dump({"exclude": ["custom_skip"]}, fh)
             (resp,) = self._session([
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                  "params": {"name": "scan",
                             "arguments": {"path": tmp,
                                           "config": "custom.json",
                                           "cache": ".loophalt-cache.json",
-                                          "max_size": 1024,
-                                          "jobs": 0}}},
+                                          "max_size": 1,
+                                          "jobs": 2}}},
             ])
             self.assertFalse(resp["result"]["isError"])
             self.assertIn("No loophalts found",
@@ -14497,6 +14500,63 @@ class TestMcpServer(unittest.TestCase):
             self.assertTrue(
                 os.path.isfile(os.path.join(tmp, ".loophalt-cache.json"))
             )
+
+    def test_scan_tool_security_caps_and_cache_guard(self):
+        import loophalt_mcp
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, ".bashrc")
+            with open(target, "w") as fh:
+                fh.write("export PATH=/usr/bin\n")
+            with open(os.path.join(tmp, "clean.py"), "w") as fh:
+                fh.write("x = 1\n")
+
+            # Reject cache when path is a file (prevents overwriting target)
+            r_file = loophalt_mcp.tool_scan(
+                {"path": target, "cache": ".bashrc"}
+            )
+            self.assertTrue(r_file["isError"])
+
+            # Reject arbitrary cache filename inside a directory
+            r_name = loophalt_mcp.tool_scan(
+                {"path": tmp, "cache": ".bashrc"}
+            )
+            self.assertTrue(r_name["isError"])
+            self.assertIn(".loophalt-cache.json",
+                          r_name["content"][0]["text"])
+
+            # Reject max_size < 1 (cannot disable hostile-file cap)
+            r_size = loophalt_mcp.tool_scan({"path": tmp, "max_size": 0})
+            self.assertTrue(r_size["isError"])
+            self.assertIn("max_size", r_size["content"][0]["text"])
+
+            # Enforce LOOPHALT_MCP_ROOT when configured
+            sub = os.path.join(tmp, "sub")
+            os.makedirs(sub)
+            with mock.patch.dict(os.environ, {"LOOPHALT_MCP_ROOT": sub}):
+                r_ws = loophalt_mcp.tool_scan({"path": tmp})
+                self.assertTrue(r_ws["isError"])
+                self.assertIn("workspace root", r_ws["content"][0]["text"])
+
+            # Clamp jobs to os.cpu_count() and forward --jobs
+            seen_cmds = []
+
+            def fake_run(cmd):
+                seen_cmds.append(cmd)
+                out_idx = cmd.index("--json") + 1
+                with open(cmd[out_idx], "w") as out_fh:
+                    json.dump({"findings": []}, out_fh)
+                return mock.Mock(returncode=0, stderr="")
+
+            with mock.patch.object(loophalt_mcp, "_run_scanner", fake_run):
+                r_jobs = loophalt_mcp.tool_scan({"path": tmp, "jobs": 999999})
+                self.assertFalse(r_jobs["isError"])
+                self.assertEqual(len(seen_cmds), 1)
+                j_idx = seen_cmds[0].index("--jobs") + 1
+                self.assertEqual(
+                    int(seen_cmds[0][j_idx]), os.cpu_count() or 1
+                )
 
 
 class TestPriority(unittest.TestCase):

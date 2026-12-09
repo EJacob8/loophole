@@ -85,19 +85,20 @@ TOOLS = [
                                           "file (relative to the scanned "
                                           "root; matches --config)."},
                 "max_size": {"type": "integer",
-                             "minimum": 0,
+                             "minimum": 1,
                              "description": "Skip files larger than this "
-                                            "many kilobytes (0 disables the "
-                                            "cap; matches --max-size)."},
+                                            "many kilobytes (minimum 1; "
+                                            "matches --max-size)."},
                 "cache": {"type": "string",
                           "description": "Path to an incremental scan cache "
-                                         "JSON file (relative to the scanned "
-                                         "root; matches --cache)."},
+                                         "JSON file (.loophalt-cache.json, "
+                                         "relative to the scanned directory; "
+                                         "matches --cache)."},
                 "jobs": {"type": "integer",
                          "minimum": 0,
                          "description": "Number of parallel worker "
-                                        "processes (0 = one per CPU; "
-                                        "matches --jobs)."},
+                                        "processes (0 = one per CPU, clamped "
+                                        "to CPU count; matches --jobs)."},
             },
             "required": ["path"],
         },
@@ -151,11 +152,30 @@ def _resolve_under_root(scan_path, raw_path, label):
     return candidate, None
 
 
+def _check_workspace_root(path):
+    """If LOOPHALT_MCP_ROOT is configured, ensure path stays inside it."""
+    ws = os.environ.get("LOOPHALT_MCP_ROOT", "").strip()
+    if not ws:
+        return None
+    ws_real = os.path.realpath(ws)
+    target_real = os.path.realpath(path)
+    try:
+        inside = os.path.commonpath([ws_real, target_real]) == ws_real
+    except ValueError:
+        inside = False
+    if not inside:
+        return f"loophalt: path escapes configured workspace root: {path}"
+    return None
+
+
 def tool_scan(args):
     path = args.get("path", "")
     if not path or not os.path.exists(path):
         return _text(f"loophalt: no such file or directory: {path}",
                      is_error=True)
+    ws_err = _check_workspace_root(path)
+    if ws_err:
+        return _text(ws_err, is_error=True)
     resolved_paths = {}
     for key in ("baseline", "config", "cache"):
         val = args.get(key)
@@ -163,7 +183,31 @@ def tool_scan(args):
             resolved, err = _resolve_under_root(path, str(val), key)
             if err:
                 return _text(err, is_error=True)
+            if key == "cache":
+                if not os.path.isdir(path):
+                    return _text(
+                        "loophalt: cache requires path to be a directory",
+                        is_error=True)
+                if not os.path.basename(resolved).endswith(
+                        ".loophalt-cache.json"):
+                    return _text(
+                        "loophalt: cache filename must end with "
+                        ".loophalt-cache.json",
+                        is_error=True)
             resolved_paths[key] = resolved
+    max_size = args.get("max_size")
+    if max_size is not None:
+        max_size = int(max_size)
+        if max_size < 1:
+            return _text("loophalt: max_size must be >= 1", is_error=True)
+    jobs = args.get("jobs")
+    if jobs is not None:
+        jobs = int(jobs)
+        if jobs < 0:
+            return _text("loophalt: jobs must be >= 0", is_error=True)
+        cpu_cap = os.cpu_count() or 1
+        if jobs > cpu_cap:
+            jobs = cpu_cap
     with tempfile.NamedTemporaryFile(suffix=".json",
                                      delete=False) as tmp:
         out_path = tmp.name
@@ -180,10 +224,10 @@ def tool_scan(args):
                 cmd += [f"--{key}", resolved_paths[key]]
         if args.get("exclude"):
             cmd += ["--exclude", str(args["exclude"])]
-        if args.get("max_size") is not None:
-            cmd += ["--max-size", str(int(args["max_size"]))]
-        if args.get("jobs") is not None:
-            cmd += ["--jobs", str(int(args["jobs"]))]
+        if max_size is not None:
+            cmd += ["--max-size", str(max_size)]
+        if jobs is not None:
+            cmd += ["--jobs", str(jobs)]
         proc = _run_scanner(cmd)
         if proc.returncode == 2:
             return _text(proc.stderr.strip() or "loophalt: scan error",
