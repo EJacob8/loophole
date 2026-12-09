@@ -226,6 +226,10 @@ CACHE_VERSION = 72# v73: SEC007 now checks Ruby files (issue #719), so previousl
 # carries a credential query parameter are now reported and caches need
 # rescanning.
 CACHE_VERSION = 73
+# v74: XSS005 now checks Python files (issue #849), so previously silent
+# Markup() calls wrapping dynamic values are now reported and caches
+# need rescanning.
+CACHE_VERSION = 74
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -15485,8 +15489,67 @@ def rule_XXE002(ctx):
 def rule_XSS005(ctx):
     """insertAdjacentHTML, Vue v-html, Angular bypassSecurityTrust* (js);
     template.HTML() on dynamic values, and text/template executed into
-    an http.ResponseWriter (go)."""
+    an http.ResponseWriter (go); Markup() marking dynamic values as
+    trusted HTML (py)."""
     out = []
+    if ctx.lang == "py":
+        py_why = ("Markup() marks a string as trusted HTML, switching "
+                  "off Jinja2/MarkupSafe automatic escaping. Anything "
+                  "user-controlled flowing into it is stored/reflected "
+                  "XSS — the same hole as template.HTML() in Go "
+                  "(XSS005) through a Python door.")
+        py_fix = ("Pass the value to the template as plain data and "
+                  "let Jinja2 escape it; only wrap strings you fully "
+                  "control in Markup(), or escape() the value first.")
+        for i, line in enumerate(ctx.lines, 1):
+            cut = _py_comment_at(line)
+            if cut is not None:
+                line = line[:cut]  # a sink named only in a comment is inert
+            fired = False
+            for args in call_args_all(line, r"\bMarkup"):
+                first = _first_arg(args).strip()
+                if is_single_string_literal(first):
+                    continue  # static HTML string: safe
+                if re.match(r"(?:\w+\.)?escape\s*\(", first):
+                    continue  # escaped first: safe
+                taint_var, taint_src = ctx.flow(first, i)
+                out.append(ctx.hit(
+                    "XSS005", "high",
+                    "Dynamic content via Markup (escaping bypass)", i,
+                    py_why, py_fix,
+                    taint=_taint_note(taint_var, taint_src, "Markup")))
+                fired = True
+                break
+            if fired:
+                continue
+            # Markup("<b>{}</b>").format(user_input) — and the %-form:
+            # a literal marked safe, then formatted/interpolated with
+            # dynamic data. Only checked when a Markup( call is on the
+            # line, so plain str.format / %-formatting stays silent.
+            if not re.search(r"\bMarkup\s*\(", line):
+                continue
+            dyn = None
+            for fmt_args in call_args_all(line, r"\.format"):
+                for part in _split_top_level_args(fmt_args):
+                    p = part.strip()
+                    if p and not is_single_string_literal(p) \
+                            and not re.match(r"(?:\w+\.)?escape\s*\(", p):
+                        dyn = p
+                        break
+                if dyn is not None:
+                    break
+            if dyn is None and re.search(r"\bMarkup\s*\([^)]*\)\s*%",
+                                         line):
+                dyn = "% args"
+            if dyn is not None:
+                taint_var, taint_src = ctx.flow(dyn, i)
+                out.append(ctx.hit(
+                    "XSS005", "high",
+                    "Markup string formatted with dynamic data "
+                    "(escaping bypass)", i, py_why, py_fix,
+                    taint=_taint_note(taint_var, taint_src,
+                                      "Markup.format")))
+        return out
     if ctx.lang == "go":
         go_why = ("template.HTML marks a string as trusted HTML, "
                   "switching off html/template's automatic escaping. "
@@ -17819,7 +17882,7 @@ RULES = [
     ("CMP001", ("js", "py", "go", "php", "rb"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
-    ("XSS005", ("js", "go"), rule_XSS005),
+    ("XSS005", ("js", "go", "py"), rule_XSS005),
     ("DESER002", ("js", "py"), rule_DESER002),
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),

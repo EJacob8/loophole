@@ -336,7 +336,7 @@ EXPECTED = {
                    "CSRF001", "UPL001", "REDOS001", "REDOS002", "JWT001", "JWT002", "TLS002",
                    "CRY005", "LOG001", "LOG002", "LDAP001", "HDR001", "XSS006",
                    "CRY003", "CRY004", "XPATH001", "CRY006", "EXTRACT001", "SSH001", "ASSERT001",
-                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001"},
+                   "CLEAR001", "CRY007", "SEC007", "EXC001", "MASS001", "LIB001", "DISP001", "XSS005"},
     "py_suppress_next.py": {"EVAL001", "SEC001"},
     "mktemp_vuln.py": {"PATH003"},
     "tf_vuln.tf": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006", "TF001", "TF002", "TF003", "TF004", },
@@ -502,7 +502,7 @@ PINNED_MATRIX = {
     ("TLS005", "cs"), ("TMO001", "go"), ("UPL001", "cs"), ("UPL001", "go"), ("UPL001", "js"),
     ("UPL001", "php"), ("UPL001", "py"), ("UPL001", "rb"), ("XPATH001", "js"), ("XPATH001", "php"),
     ("XPATH001", "py"), ("XPATH001", "rb"), ("XSS001", "js"), ("XSS002", "js"), ("XSS003", "js"),
-    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS006", "py"),
+    ("XSS004", "php"), ("XSS005", "go"), ("XSS005", "js"), ("XSS005", "py"), ("XSS006", "py"),
     ("XSS007", "rb"), ("XSS008", "cs"), ("XXE001", "php"), ("XXE001", "py"), ("XXE002", "js"),
     ("ZIP001", "go"), ("ZIP001", "js"), ("ZIP001", "php"), ("ZIP001", "py"),
     ("ZIP001", "rb"), ("ZIP001", "cs"),
@@ -1483,11 +1483,13 @@ class TestFixtures(unittest.TestCase):
         # LOG002 (medium) findings from the issue #572 fixture lines
         # (two from #687, two from this PR), plus the two LIB001 (high)
         # findings from the issue #723 fixture lines, plus the seven
-        # DISP001 (high) findings from the issue #359 fixture lines.
-        self.assertEqual(len(lines), 105)
+        # DISP001 (high) findings from the issue #359 fixture lines,
+        # plus the eight high findings (four XSS005, four XSS006) from
+        # the issue #849 fixture lines.
+        self.assertEqual(len(lines), 113)
         errors = [l for l in lines if l.startswith("::error ")]
         warnings = [l for l in lines if l.startswith("::warning ")]
-        self.assertEqual(len(errors), 73)
+        self.assertEqual(len(errors), 81)
         self.assertEqual(len(warnings), 32)
         for line in lines:
             self.assertRegex(
@@ -1521,14 +1523,15 @@ class TestFixtures(unittest.TestCase):
         code, lines = scan_annotations(os.path.join(FIX, "py_vuln.py"),
                                        "--severity", "high")
         self.assertEqual(code, 1)
-        # 73: 49 before either block plus two high findings from the
+        # 81: 49 before either block plus two high findings from the
         # SEC007 block (SEC001 on the api_key assignment, SSRF001 on the
         # tainted-URL line), four high MASS001 findings (issue #364),
         # nine high findings from the issue #222 lines (eight
         # PATH001, one SSRF001), two high LIB001 findings from the
-        # issue #723 lines, plus seven high DISP001 findings
-        # (issue #359).
-        self.assertEqual(len(lines), 73)
+        # issue #723 lines, seven high DISP001 findings
+        # (issue #359), plus eight high findings from the issue #849
+        # lines (four XSS005, four XSS006).
+        self.assertEqual(len(lines), 81)
         self.assertFalse(any(l.startswith("::warning ") for l in lines))
 
     def test_severity_filters_whole_run(self):
@@ -11947,12 +11950,14 @@ class TestCache(unittest.TestCase):
         variables (issue #391), and to 68 when ZIP001 was ported to C# (issue #474), and to 69 when
         DISP001 was ported to Go (issue #716), and to 70 when CSRF001 was ported to Rust (issue #773), and to 71 when
         CORS002 was ported to Rust (issue #782), and to 72
-        for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719); the version-3
+        for concatenation and shell-quoting fixes (issues #724/#725), and to 73 when SEC007 was ported to Ruby (issue #719), and to 74 when
+        XSS005 was ported to Python (issue #849); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 73,
-                         "CACHE_VERSION must be 73 after the SEC007 Ruby port "
+        self.assertEqual(loophalt.CACHE_VERSION, 74,
+                         "CACHE_VERSION must be 74 after the XSS005 Python port "
+                         "(issue #849) landed on top of the SEC007 Ruby port "
                          "(issue #719) landed on top of concatenation fixes "
                          "(issues #724/#725) on top of the CORS002 Rust port "
                          "(issue #782) landed on top of the CSRF001 Rust port "
@@ -17174,6 +17179,57 @@ class TestIssues724725ConcatSinks(unittest.TestCase):
                     fh.write(body)
                 _code, findings = scan(path)
                 self.assertIn(rule, rule_ids(findings))
+
+
+class TestXss005Python(unittest.TestCase):
+    """Issue #849: XSS005 Python Markup() marking user input as safe HTML."""
+
+    def _scan_py(self, src):
+        sys.path.insert(0, ROOT)
+        import loophalt
+        with tempfile.NamedTemporaryFile(
+                suffix=".py", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            return [f for f in loophalt.scan_file(path)
+                    if f.rule_id == "XSS005"]
+        finally:
+            os.unlink(path)
+
+    def test_dynamic_markup_fires_high(self):
+        cases = [
+            "from markupsafe import Markup\n"
+            "def r(u):\n    return Markup('<b>{}</b>').format(u)\n",
+            "from markupsafe import Markup\n"
+            "def r(request):\n"
+            "    return Markup('<h1>' + request.args.get('n') + '</h1>')\n",
+            "import markupsafe\n"
+            "def r(u):\n    return markupsafe.Markup(u)\n",
+            "from markupsafe import Markup\n"
+            "def r(u):\n    return Markup(f'<p>{u}</p>')\n",
+        ]
+        for src in cases:
+            hits = self._scan_py(src)
+            self.assertEqual(len(hits), 1,
+                             f"expected 1 XSS005 for:\n{src}")
+            self.assertEqual(hits[0].severity, "high")
+
+    def test_literal_and_escaped_stay_silent(self):
+        clean = (
+            "from markupsafe import Markup, escape\n"
+            "def a():\n    return Markup('<b>static</b>')\n"
+            "def b(u):\n    return Markup(escape(u))\n"
+            "def c(u):\n"
+            "    return Markup('<b>{}</b>').format(escape(u))\n"
+            "def d():\n    return Markup('<b>{}</b>').format('static')\n"
+        )
+        self.assertEqual(self._scan_py(clean), [])
+
+    def test_commented_sink_stays_silent(self):
+        src = ("from markupsafe import Markup\n"
+               "def r(u):\n    # Markup(u)\n    return 'ok'\n")
+        self.assertEqual(self._scan_py(src), [])
 
 
 if __name__ == "__main__":

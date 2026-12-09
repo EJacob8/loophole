@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **XSS005 ported to Python (fixes #849)** — `Markup(tainted)` /
+  `markupsafe.Markup(...)` / `jinja2.Markup(...)` / `flask.Markup(...)`
+  now fire XSS005 (high, CWE-79) when the argument is dynamic
+  (tainted, concatenated, an f-string, or otherwise built at runtime),
+  as does a `Markup(...)` literal formatted with dynamic data
+  (`Markup("<b>{}</b>").format(user_input)`). A literal string marked
+  safe, a value escaped first (`escape(...)`), and a sink named only
+  in a comment stay silent. Python fixtures extended and covered by
+  selftest; `scan --rules` lists XSS005 with `js,go,py`;
+  `CACHE_VERSION` 74.
+
 - **SEC007 ported to Ruby (fixes #719)** — `Net::HTTP.*`, `URI.open`,
   `HTTParty.*`, `RestClient.*` and `Faraday.*` calls now fire SEC007
   (medium, CWE-598) when the URL carries a credential query parameter
