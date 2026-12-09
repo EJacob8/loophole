@@ -369,7 +369,7 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007"},
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001"},
     "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
@@ -428,7 +428,7 @@ PINNED_MATRIX = {
     ("CLEAR001", "py"), ("CLEAR001", "rb"), ("CLEAR001", "cs"), ("CMD001", "js"), ("CMD002", "py"),
     ("CMD003", "go"), ("CMD004", "php"), ("CMD005", "rb"), ("CMD006", "cs"),
     ("CMD007", "rs"), ("CMD008", "rb"), ("CMP001", "go"), ("CMP001", "js"), ("CMP001", "php"),
-    ("CMP001", "py"), ("CMP001", "rb"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rs"),
+    ("CMP001", "py"), ("CMP001", "rb"), ("COOKIE001", "js"), ("COOKIE001", "php"), ("COOKIE001", "py"), ("COOKIE001", "rb"), ("COOKIE001", "rs"),
     ("CORS001", "go"), ("CORS001", "js"), ("CORS001", "php"), ("CORS001", "py"),
     ("CORS001", "rs"),
     ("CORS002", "go"), ("CORS002", "js"), ("CORS002", "php"), ("CORS002", "py"),
@@ -11206,6 +11206,59 @@ class TestCookieSecureExplicitOff(unittest.TestCase):
     def test_secure_false_off_cookie_line_stays_silent(self):
         got = self._cookie_findings(
             "const opts = { secure: false };\n", ".js")
+        self.assertEqual(got, [])
+
+    def test_rails_cookies_issue_209(self):
+        """COOKIE001 (issue #209): Rails cookies[...] assignments fire
+        when HttpOnly/Secure are explicitly off or never mentioned,
+        for plain, signed, encrypted and permanent jars."""
+        got = self._cookie_findings(
+            "cookies[:session] = { value: token, httponly: false, "
+            "secure: false }\n"
+            "cookies[:prefs] = params[:prefs]\n"
+            "cookies[:remember] = { value: user.id, httponly: false }\n"
+            "cookies.signed[:auth] = { value: token, secure: false }\n"
+            "cookies.encrypted[:secret] = { value: token }\n"
+            "cookies.permanent[:theme] = { value: theme }\n",
+            ".rb")
+        self.assertEqual([(f["title"], f["line"]) for f in got],
+                         [("Cookie HttpOnly explicitly off", 1),
+                          ("Cookie set without HttpOnly flag", 2),
+                          ("Cookie set without SameSite flag", 2),
+                          ("Cookie HttpOnly explicitly off", 3),
+                          ("Cookie Secure explicitly off", 4),
+                          ("Cookie set without HttpOnly flag", 5),
+                          ("Cookie set without SameSite flag", 5),
+                          ("Cookie set without HttpOnly flag", 6),
+                          ("Cookie set without SameSite flag", 6)])
+
+    def test_rails_cookie_reads_stay_silent(self):
+        """COOKIE001 (issue #209): plain cookie reads are not writes —
+        `token = cookies[:session]`, `if cookies[:remember]` and
+        `session_id = cookies.encrypted[:token]` must stay silent,
+        as must comparisons and deletes."""
+        got = self._cookie_findings(
+            "token = cookies[:session]\n"
+            "if cookies[:remember]\n"
+            "  puts 'remember me'\n"
+            "end\n"
+            "session_id = cookies.encrypted[:token]\n"
+            "if cookies[:session] == 'abc'\n"
+            "  puts 'match'\n"
+            "end\n"
+            "cookies.delete(:session)\n",
+            ".rb")
+        self.assertEqual(got, [])
+
+    def test_rails_cookies_fully_flagged_stay_silent(self):
+        """COOKIE001 (issue #209): a Rails cookie with HttpOnly,
+        Secure and SameSite all set stays silent (plain and signed)."""
+        got = self._cookie_findings(
+            "cookies[:session] = { value: token, httponly: true, "
+            "secure: true, same_site: :lax }\n"
+            "cookies.signed[:auth] = { value: token, httponly: true, "
+            "secure: true, same_site: :lax }\n",
+            ".rb")
         self.assertEqual(got, [])
 
     def test_httponly_explicitly_off_py(self):
