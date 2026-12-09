@@ -11536,6 +11536,9 @@ class TestPrecommit(unittest.TestCase):
                        "entry: loophalt scan",
                        "language: python", "types_or:"):
             self.assertIn(needle, text)
+        for tag in ("javascript", "jsx", "ts", "tsx", "python", "go",
+                    "php", "rust", "csharp", "terraform", "yaml", "dockerfile"):
+            self.assertIn(tag, text, f"types_or is missing {tag}")
 
     def test_hook_entry_is_executable(self):
         self.assertTrue(os.path.isfile(self.ENTRY),
