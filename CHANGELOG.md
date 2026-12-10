@@ -15,6 +15,31 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   by selftest; `scan --rules` lists CLEAR001 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 90.
 
+- **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
+  `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
+  condition guards user input, auth or permissions (`Request`,
+  `user`, `auth`, `token`, `permission`, `role`, `session` and
+  friends), mirroring the Python and PHP branches: `Debug.Assert`
+  is stripped from Release builds, so such a check silently
+  disappears in production. A `Debug.Assert` on a pure internal
+  invariant, a real `if`/`throw` check, and assert-shaped text in a
+  comment or a string stay silent. C# fixtures extended and covered
+  by selftest; `scan --rules` lists ASSERT001 with `py,php,cs`;
+
+- **CRY005 ported to Rust (fixes #835)** — a zero IV (an all-zero
+  array repeat such as `GenericArray::from_slice(&[0u8; 16])`,
+  `&[0; 16]` or `vec![0; 16]`) now fires CRY005 (medium, CWE-327)
+  when it reaches the IV argument of a `cbc::Encryptor` /
+  `Decryptor` construction — built in a `let` binding and passed
+  later, inline, or across lines — as does ECB mode via
+  `ecb::Encryptor` / `ecb::Decryptor` / `Ecb<...>`. The IV variable is
+  resolved at its use site, so an `iv` filled from `OsRng` in one
+  function does not hide a zero `iv` in another. A random IV
+  (`OsRng`-filled), a variable IV and GCM constructions stay silent.
+  Rust fixtures extended and covered by selftest; `scan --rules`
+  lists CRY005 with `js,py,php,go,cs,rs`; `CACHE_VERSION` 86.
+
+
 - **EVAL007 (fixes #367)** — new rule: Ruby `require` / `require_relative` / `load` with a user-controlled path now fire EVAL007 (critical, CWE-706) — a tainted variable (`plugin = params[:plugin]; require plugin`), a direct source (`require params[:plugin]`), or live `#{...}` interpolation of user input (`load "lib/#{params[:file]}.rb"`) — while literal paths (`require "json"`, `load "lib/tasks.rake"`) and interpolation of constants stay silent. Ruby fixtures extended and covered by selftest; 125 rules total.
 
 - **SQLI001–SQLI004 stop flagging scalar-cast values (fixes #903)** —

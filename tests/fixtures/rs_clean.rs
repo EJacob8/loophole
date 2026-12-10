@@ -280,3 +280,18 @@ fn xpath_fixed_lookup(doc: &sxd_document::dom::Document, user: &str) {
     let _v5 = sxd_xpath::evaluate_xpath(doc, &reassigned).unwrap();
     let _ = (_v, _v2, _v3, _e, _v4, _v5);
 }
+
+// CRY005 clean (issue #835): a random IV, a GCM construction, a
+// variable IV, and an ECB sink named only in a comment or a string
+// stay silent.
+fn cry005_safe(key: &GenericArray<u8, U16>, iv: &GenericArray<u8, U16>) {
+    let mut rng_iv = [0u8; 16];
+    OsRng.fill_bytes(&mut rng_iv);
+    let _ok1 = cbc::Encryptor::<Aes256>::new(&key.into(), rng_iv.into());
+    let _ok2 = Aes256Gcm::new(key.into());
+    let _ok3 = cbc::Encryptor::<Aes256>::new(&key.into(), iv.into());
+    // ecb::Encryptor::<Aes256>::new(&key.into()) in a comment is not code
+    let note = "ecb::Encryptor::<Aes256>::new(&key.into()) in a string is not code";
+    let _ = note;
+    let _ = (_ok1, _ok2, _ok3);
+}

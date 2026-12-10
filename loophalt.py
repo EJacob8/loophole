@@ -303,6 +303,14 @@ CACHE_VERSION = 84
 # Number(...) — so previously flagged clean casts are now silent and
 # caches need rescanning.
 CACHE_VERSION = 85
+# v86: CRY005 now checks Rust files (issue #835), so previously silent
+# zero-IV cbc::Encryptor / Decryptor constructions and ecb-crate ECB
+# mode are now reported and caches need rescanning.
+CACHE_VERSION = 86
+# v89: ASSERT001 now checks C# files (issue #851), so previously silent
+# Debug.Assert / Trace.Assert calls guarding user input, auth or
+# permissions are now reported and caches need rescanning.
+CACHE_VERSION = 89
 # v90: CLEAR001 now checks Rust files (issue #840), so previously silent
 # FtpStream::connect(...) uses are now reported and caches need
 # rescanning.
@@ -13211,10 +13219,128 @@ _CRY005_PATS = {
 }
 
 
+# Rust zero-IV shapes: an all-zero array repeat used as the IV, and the
+# ECB mode selector. A zero IV may be built in a `let` binding
+# (GenericArray::from_slice(&[0u8; N]), &[0; N], vec![0; N]) and passed
+# to the cbc constructor later, so zero-IV variables are tracked like
+# the Go branch tracks zero_iv_vars — minus any variable filled from a
+# random source (OsRng.fill_bytes(&mut iv)), which is a fresh IV.
+_CRY005_RS_ZERO_REPEAT = re.compile(
+    r"\[\s*(?:0[xX]0+|0)\s*(?:u8)?\s*;\s*\d+\s*\]")
+_CRY005_RS_RAND_FILL = re.compile(
+    r"\.(?:fill_bytes|fill)\s*\(\s*&mut\s+([A-Za-z_]\w*)")
+_CRY005_RS_CBC_NEW = (
+    r"(?:cbc\s*::\s*)?(?:Encryptor|Decryptor|Cbc)\s*"
+    r"(?:::<[^>]*>)?::\s*new(?:_from_slices)?")
+_CRY005_RS_ECB = re.compile(
+    r"\becb\s*::\s*(?:Encryptor|Decryptor)\s*(?:::<|::\s*new\b)"
+    r"|\bEcb\s*(?:::<|<)")
+
+
+def _cry005_rs_zero_iv_var(ctx, name, use_line):
+    """True when the nearest preceding binding of `name` (a `let` or a
+    plain assignment) gives it a zero IV and nothing fills it from a
+    random source between the binding and the use at use_line.
+
+    Resolved at the use site, like the LDAP001 Rust branch resolves a
+    filter variable — so an `iv` filled from OsRng in one function does
+    not hide a zero `iv` in another, and a reassignment to a fresh
+    value clears the zero status.
+    """
+    pat_let = re.compile(
+        r"^\s*(?:let\s+(?:mut\s+)?)?" + re.escape(name)
+        + r"\b\s*(?::[^=]+)?=(?!=)\s*(.*)$")
+    for j in range(use_line - 1, 0, -1):
+        m = pat_let.match(_code_line(ctx.lines[j - 1], "rs"))
+        if not m:
+            continue
+        if not _CRY005_RS_ZERO_REPEAT.search(m.group(1)):
+            return False
+        for k in range(j + 1, use_line):
+            fm = _CRY005_RS_RAND_FILL.search(
+                _code_line(ctx.lines[k - 1], "rs"))
+            if fm and fm.group(1) == name:
+                return False
+        return True
+    return False
+
+
+def _rule_CRY005_rs(ctx):
+    """Rust: a zero IV passed to cbc::Encryptor / Decryptor
+    construction, or ECB mode via the ecb crate (issue #835).
+
+    The IV is the second argument of new / new_from_slices, so a call
+    may span lines and its arguments are collected with
+    _iter_call_args like the LDAP001 Rust branch. A variable holding a
+    zero repeat counts only when it reaches the IV position — a zero
+    array used as the key stays silent. An inline zero repeat is
+    CRY004's case too (its repeat arm matches [0u8; N]), so this
+    branch flags it as well — the same overlap the Python branches
+    already have. GCM constructions (Aes256Gcm) have no cbc call and
+    stay silent.
+    """
+    why = ("ECB encrypts identical plaintext blocks identically (the famous "
+           "ECB penguin), and a zero or fixed IV destroys CBC/GCM "
+           "confidentiality the same way a hardcoded one does.")
+    fix = ("Generate a fresh random IV per message with OsRng "
+           "(rand::RngCore::fill_bytes), or use AES-GCM "
+           "(aes_gcm::Aes256Gcm) which handles nonces for you. "
+           "Never encrypt with ECB.")
+    if not _gated_search(r"Encryptor|Decryptor|\bCbc\b|\bEcb\b|\becb\s*::",
+                         "\n".join(ctx.lines)):
+        return []
+    findings = []
+    for i, line in enumerate(ctx.lines, 1):
+        code = _code_line(line, "rs")
+        # ECB mode: an ecb::Encryptor / Decryptor construction, or an
+        # Ecb<...> type in a construction. A `use ecb::...` import has
+        # no `<` or `::new` after the name and stays silent, as does a
+        # sink named only in a comment or a string.
+        ecb = False
+        for m in _CRY005_RS_ECB.finditer(code):
+            if not _in_string(line, m.start(), "rs"):
+                ecb = True
+                break
+        if ecb:
+            findings.append(ctx.hit(
+                "CRY005", "medium", "ECB mode or zero/static IV", i, why, fix))
+            continue
+        if not re.search(_CRY005_RS_CBC_NEW + r"\s*\(", code):
+            continue
+        # _iter_call_args yields one arg string per constructor call on
+        # the raw line, in order — keep only the ones outside a string
+        # literal, so a sink named in a string stays silent.
+        keep = {k for k, m in enumerate(
+            re.finditer(_CRY005_RS_CBC_NEW + r"\s*\(", line))
+            if not _in_string(line, m.start(), "rs")}
+        for k, args in enumerate(
+                _iter_call_args(ctx.lines, i, _CRY005_RS_CBC_NEW)):
+            if k not in keep:
+                continue
+            parts = _split_top_level_args(args)
+            if len(parts) < 2:
+                continue
+            iv_arg = parts[1].strip()
+            if _CRY005_RS_ZERO_REPEAT.search(iv_arg):
+                findings.append(ctx.hit(
+                    "CRY005", "medium", "ECB mode or zero/static IV", i,
+                    why, fix))
+                break
+            m = re.match(r"&?\s*([A-Za-z_]\w*)", iv_arg)
+            if m and _cry005_rs_zero_iv_var(ctx, m.group(1), i):
+                findings.append(ctx.hit(
+                    "CRY005", "medium", "ECB mode or zero/static IV", i,
+                    why, fix))
+                break
+    return findings
+
+
 def rule_CRY005(ctx):
     """ECB mode, or a zero/derived-static IV feeding a cipher."""
     if ctx.lang == "go":
         return _rule_CRY005_go(ctx)
+    if ctx.lang == "rs":
+        return _rule_CRY005_rs(ctx)
     pats = _CRY005_PATS
     return regex_rule(
         ctx, "CRY005", "medium", "ECB mode or zero/static IV", pats,
@@ -18181,7 +18307,7 @@ _ASSERT001_RE = re.compile(
 
 
 def rule_ASSERT001(ctx):
-    """Assert used as runtime input validation (Python and PHP)."""
+    """Assert used as runtime input validation (Python, PHP and C#)."""
     out = []
     if ctx.lang == "php":
         pat = re.compile(
@@ -18201,6 +18327,37 @@ def rule_ASSERT001(ctx):
                 "is -1 in the production php.ini, so a check guarding "
                 "user input, auth or permissions silently disappears "
                 "in production.",
+                "Validate with a real if/throw: if (!...) throw ... . "
+                "Keep assert for internal invariants that must never "
+                "fail."))
+        return out
+    if ctx.lang == "cs":
+        # C# (issue #851): Debug.Assert is stripped from Release builds
+        # (and Trace.Assert when TRACE is undefined), so the same hole
+        # as Python's assert under -O and PHP's assert() under
+        # zend.assertions=-1. The keyword list mirrors the Python
+        # branch: only an assert whose condition mentions request /
+        # user / auth / token / permission / role / session values
+        # fires; a pure internal invariant stays silent.
+        pat = re.compile(
+            r"\b(?:Debug|Trace)\.Assert\s*\(.*\b("
+            r"Request\b|req\.|input\b|params?\b|args\b|"
+            r"headers?\b|cookies?\b|session\b|user\b|auth|token|"
+            r"password|permission|role\b|isAdmin|IsAuthenticated|"
+            r"currentUser)",
+            re.I)
+        for i, line in enumerate(ctx.lines, 1):
+            code = _strip_line_comment(line, ("//",))
+            m = pat.search(code)
+            if not m or _in_string(code, m.start(), "cs"):
+                continue
+            out.append(ctx.hit(
+                "ASSERT001", "medium",
+                "assert used as runtime validation", i,
+                "C# strips Debug.Assert calls from Release builds (and "
+                "Trace.Assert when TRACE is undefined), so a check "
+                "guarding user input, auth or permissions silently "
+                "disappears in production.",
                 "Validate with a real if/throw: if (!...) throw ... . "
                 "Keep assert for internal invariants that must never "
                 "fail."))
@@ -18853,7 +19010,7 @@ RULES = [
     ("REDOS002", ("js", "py", "go", "php", "rb"), rule_REDOS002),
     ("JWT002", ("js", "py", "php", "go", "rb", "rs", "cs"), rule_JWT002),
     ("TLS002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_TLS002),
-    ("CRY005", ("js", "py", "php", "go", "cs"), rule_CRY005),
+    ("CRY005", ("js", "py", "php", "go", "cs", "rs"), rule_CRY005),
     ("LOG001", ("js", "py", "go", "php", "rb", "cs"), rule_LOG001),
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
@@ -18889,7 +19046,7 @@ RULES = [
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
-    ("ASSERT001", ("py", "php"), rule_ASSERT001),
+    ("ASSERT001", ("py", "php", "cs"), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),
