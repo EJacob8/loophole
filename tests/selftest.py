@@ -370,9 +370,8 @@ EXPECTED = {
     "v2_vuln.go": {"SSTI001", "CORS002", "CMP001", "XSS005", "HDR002"},
     "ruby_vuln.rb": {"SEC006", "CMD005", "EVAL004", "SQLI005", "DESER003", "RAND005", "CRY001", "CRY002", "MASS001",
                      "DISP001", "REDIR001", "CLEAR001", "TLS001", "JWT002", "PATH001", "ERR001", "LDAP001", "TLS002", "TLS003", "CRLF001",
-                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
-    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},
-    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
+                     "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
+    "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
                    "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
@@ -448,9 +447,8 @@ PINNED_MATRIX = {
     ("CRY005", "js"), ("CRY005", "php"), ("CRY005", "py"), ("CRY006", "cs"),
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
-    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),
-    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
+    ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
@@ -7263,6 +7261,12 @@ class TestFixtures(unittest.TestCase):
                     "    _, _ = bcrypt.GenerateFromPassword(pw, 7)\n"
                     "}\n",
                     {("CRY007", 4, "high"), ("CRY007", 5, "medium")}),
+            ".rb": ("require 'bcrypt'\n"
+                    "h = BCrypt::Password.create(pw, cost: 4)\n"
+                    "h2 = BCrypt::Password.create(pw, cost: 8)\n"
+                    "h3 = BCrypt::Password.create(pw, :cost => 4)\n",
+                    {("CRY007", 2, "high"), ("CRY007", 3, "medium"),
+                     ("CRY007", 4, "high")}),
             ".rs": ("fn f(pw: &str) {\n"
                     "    let _a = bcrypt::hash(pw, 4).unwrap();\n"
                     "    let _b = bcrypt::hash(pw, 8).unwrap();\n"
@@ -7327,6 +7331,11 @@ class TestFixtures(unittest.TestCase):
                     "    _, _ = bcrypt.GenerateFromPassword(pw, bcrypt.DefaultCost)\n"
                     "    _, _ = bcrypt.GenerateFromPassword(pw, cost)\n"
                     "}\n"),
+            ".rb": ("require 'bcrypt'\n"
+                    "h = BCrypt::Password.create(pw, cost: 12)\n"
+                    "h2 = BCrypt::Password.create(pw)\n"
+                    "h3 = BCrypt::Password.create(pw, cost: 10)\n"
+                    "h4 = BCrypt::Password.create(pw, cost: cost)\n"),
             ".rs": ("fn f(pw: &str, cost: u32) {\n"
                     "    let _a = bcrypt::hash(pw, 12).unwrap();\n"
                     "    let _b = bcrypt::hash(pw, bcrypt::DEFAULT_COST).unwrap();\n"
@@ -12127,14 +12136,13 @@ class TestCache(unittest.TestCase):
         PERM001 was ported to C# (issue #839), and to 79 when
         SES001 was added for PHP session fixation (issue #720), and to
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
-        HDR002 was ported to PHP (issue #853); the version-3
+        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 81,
-                         "CACHE_VERSION must be 81 after the HDR002 PHP port "
-                         "(issue #853) landed on top of the XSS005 Ruby port "
-                         "(issue #847) landed on top of the SES001 addition "
+        self.assertEqual(loophalt.CACHE_VERSION, 82,
+                         "CACHE_VERSION must be 82 after the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+                         "(issue #853) landed on top of the XSS005 Ruby port "                         "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "
                          "(issue #837) landed on top of the CMP001 C# port "
@@ -12152,8 +12160,7 @@ class TestCache(unittest.TestCase):
                          "landed on top of the DISP001 Python port (issue #359) "
                          "landed on top of the TIMEOUT001 JavaScript port "
                          "(issue #302) landed on top of the DBG001 C# "
-                         "port (issue #783) landed on top of the "
-                         "SEC001/SEC002 suffixed-name fix (issue #769) "
+                         "port (issue #783) landed on top of the "                         "SEC001/SEC002 suffixed-name fix (issue #769) "
                          "landed on top of the LOG002 C# "
                          "port (issue #703) landed on top of the SSH001 Rust "
                          "port (issue #784) landed on top of the CLEAR001 "

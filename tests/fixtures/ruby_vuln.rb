@@ -414,6 +414,10 @@ class Admin::UsersController < ApplicationController
   end
 end
 
+# --- Issue #712: CRY007 BCrypt::Password.create with a low cost ---
+weak_hash = BCrypt::Password.create(pw, cost: 4) # CRY007
+medium_hash = BCrypt::Password.create(pw, cost: 8) # CRY007
+rocket_hash = BCrypt::Password.create(pw, :cost => 4) # CRY007
 # --- Issue #721: Ruby Kernel#open / bare open() with leading '|' pipe (CMD008) ---
 open("|ls -la") # CMD008 (bare open with pipe)
 open("|cat #{params[:file]}") # CMD008 (interpolated pipe)
