@@ -79,7 +79,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DBG001 | CWE-489 | js,py,go,php,rb,cs |
 | ERR001 | CWE-209 | js,py,go,php,rb |
 | PROTO001 | CWE-1321 | js |
-| DESER001 | CWE-502 | js,py,php |
+| DESER001 | CWE-502 | js,py,php,cs |
 | NOSQL001 | CWE-943 | js,py,php,go,cs,rs |
 | XXE001 | CWE-611 | py,php,cs |
 | REDIR001 | CWE-601 | js,py,go,php,rb,cs |

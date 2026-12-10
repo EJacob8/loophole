@@ -15,6 +15,7 @@ using System.Text;
 using System.Web;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Newtonsoft.Json;
 
 public class Vulnerable
 {
@@ -61,6 +62,18 @@ public class Vulnerable
         var obj = formatter.Deserialize(stream); // DESER004 (tainted)
         var data = File.ReadAllBytes("data.bin");
         var obj2 = formatter.Deserialize(new MemoryStream(data)); // DESER004 (dynamic data, medium)
+
+        // Issue #842: Json.NET with TypeNameHandling.All
+        var userJson = Request.Query["json"]; // tainted
+        var settings = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.All };
+        var deserObj = JsonConvert.DeserializeObject<object>(userJson, settings); // DESER001
+        JsonConvert.DeserializeObject<object>(Request.Query["payload"], settings); // DESER001
+        var payload = File.ReadAllText("data.json");
+        var deserObj3 = JsonConvert.DeserializeObject<object>(payload, settings); // DESER001
+        var deserModel = new User();
+        JsonConvert.PopulateObject(userJson, deserModel, settings); // DESER001
+        var deserObj4 = JsonConvert.DeserializeObject<object>( // DESER001
+            userJson, settings);
 
         var handler = new HttpClientHandler();
         handler.ServerCertificateCustomValidationCallback = (sender, cert, chain, errors) => true; // TLS005
