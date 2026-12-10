@@ -111,6 +111,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   silent. Ruby fixtures extended and covered by selftest;
   `scan --rules` lists SEC007 with `py,js,rb`; `CACHE_VERSION` 73.
 
+- **DESER004 covers every unsafe .NET deserializer (fixes #505)** —
+  `LosFormatter` / `SoapFormatter` `.Deserialize(...)` and
+  `NetDataContractSerializer.ReadObject(...)` now fire DESER004
+  (high, CWE-502) alongside `BinaryFormatter`, with the finding
+  naming the deserializer used; a constant payload stays silent and
+  dynamic data of unknown origin is medium. `Request.InputStream`
+  and the classic ASP.NET `Request["..."]` indexer count as C#
+  taint sources so those shapes report high. C# fixtures extended
+  and covered by selftest; `CACHE_VERSION` 84.
+
 - **DISP001 ported to Go (fixes #716)** — reflect `MethodByName(...)`
   now fires DISP001 (high, CWE-470) when the method name is user input:
   a tainted variable, a direct request source
