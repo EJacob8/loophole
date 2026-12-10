@@ -357,4 +357,12 @@ public void GrantEveryone(string path)
     var security = new FileSecurity();
     security.AddAccessRule(rule);
     File.SetAccessControl(path, security);
+// --- Issue #851: ASSERT001 Debug.Assert / Trace.Assert as runtime validation ---
+public void Transfer(Account account, decimal amount, HttpRequest Request, string currentUser, string token)
+{
+    Debug.Assert(account.Owner == currentUser); // ASSERT001
+    Debug.Assert(Request.Query["role"] == "admin"); // ASSERT001
+    Debug.Assert(token == "expected"); // ASSERT001
+    Trace.Assert(User.Identity.IsAuthenticated); // ASSERT001
+    Debug.Assert(Request.Form["amount"] == amount.ToString()); // ASSERT001
 }

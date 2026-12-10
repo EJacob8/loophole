@@ -306,6 +306,10 @@ CACHE_VERSION = 85
 # zero-IV cbc::Encryptor / Decryptor constructions and ecb-crate ECB
 # mode are now reported and caches need rescanning.
 CACHE_VERSION = 86
+# v89: ASSERT001 now checks C# files (issue #851), so previously silent
+# Debug.Assert / Trace.Assert calls guarding user input, auth or
+# permissions are now reported and caches need rescanning.
+CACHE_VERSION = 89
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18298,7 +18302,7 @@ _ASSERT001_RE = re.compile(
 
 
 def rule_ASSERT001(ctx):
-    """Assert used as runtime input validation (Python and PHP)."""
+    """Assert used as runtime input validation (Python, PHP and C#)."""
     out = []
     if ctx.lang == "php":
         pat = re.compile(
@@ -18318,6 +18322,37 @@ def rule_ASSERT001(ctx):
                 "is -1 in the production php.ini, so a check guarding "
                 "user input, auth or permissions silently disappears "
                 "in production.",
+                "Validate with a real if/throw: if (!...) throw ... . "
+                "Keep assert for internal invariants that must never "
+                "fail."))
+        return out
+    if ctx.lang == "cs":
+        # C# (issue #851): Debug.Assert is stripped from Release builds
+        # (and Trace.Assert when TRACE is undefined), so the same hole
+        # as Python's assert under -O and PHP's assert() under
+        # zend.assertions=-1. The keyword list mirrors the Python
+        # branch: only an assert whose condition mentions request /
+        # user / auth / token / permission / role / session values
+        # fires; a pure internal invariant stays silent.
+        pat = re.compile(
+            r"\b(?:Debug|Trace)\.Assert\s*\(.*\b("
+            r"Request\b|req\.|input\b|params?\b|args\b|"
+            r"headers?\b|cookies?\b|session\b|user\b|auth|token|"
+            r"password|permission|role\b|isAdmin|IsAuthenticated|"
+            r"currentUser)",
+            re.I)
+        for i, line in enumerate(ctx.lines, 1):
+            code = _strip_line_comment(line, ("//",))
+            m = pat.search(code)
+            if not m or _in_string(code, m.start(), "cs"):
+                continue
+            out.append(ctx.hit(
+                "ASSERT001", "medium",
+                "assert used as runtime validation", i,
+                "C# strips Debug.Assert calls from Release builds (and "
+                "Trace.Assert when TRACE is undefined), so a check "
+                "guarding user input, auth or permissions silently "
+                "disappears in production.",
                 "Validate with a real if/throw: if (!...) throw ... . "
                 "Keep assert for internal invariants that must never "
                 "fail."))
@@ -19000,7 +19035,7 @@ RULES = [
     ("DOS001", ("go",), rule_DOS001),
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
-    ("ASSERT001", ("py", "php"), rule_ASSERT001),
+    ("ASSERT001", ("py", "php", "cs"), rule_ASSERT001),
     ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),
