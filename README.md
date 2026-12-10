@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 123 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 124 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (123)
+## Rules (124)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -517,13 +517,13 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-cmp001"></a>CMP001 | medium | Secret/token compared with `==`/`===` (C# also `.Equals()`) instead of a constant-time compare |
 | <a name="rule-redir002"></a>REDIR002 | medium | DOM open redirect — `location` assigned from user input (JS/TS) |
 | <a name="rule-xxe002"></a>XXE002 | high | XXE — libxmljs entity expansion enabled (`noent`/`dtdload`) |
-| <a name="rule-xss005"></a>XSS005 | high | `insertAdjacentHTML`, Vue `v-html`, Angular `bypassSecurityTrust*`, Go `template.HTML()` on dynamic values, Go `text/template` executed into an HTTP response, Python `Markup()` on dynamic values |
+| <a name="rule-xss005"></a>XSS005 | high | `insertAdjacentHTML`, Vue `v-html`, Angular `bypassSecurityTrust*`, Go `template.HTML()` on dynamic values, Go `text/template` executed into an HTTP response, Python `Markup()` on dynamic values, Ruby `raw()` / `.html_safe` on dynamic values |
 | <a name="rule-deser002"></a>DESER002 | high | `jsonpickle.decode` (Python) / `v8.deserialize` (JS) on dynamic data |
 | <a name="rule-deser003"></a>DESER003 | high | `Marshal.load` / `YAML.load` / `Oj.load` on dynamic data (Ruby) — dynamic data of unknown origin is medium; `mode: :strict` / `:compat` and `Oj.strict_load` stay clean |
 | <a name="rule-deser004"></a>DESER004 | high | `BinaryFormatter.Deserialize` on user-controlled input (C#) — dynamic data of unknown origin is medium |
 | <a name="rule-xss006"></a>XSS006 | high | Python `mark_safe()` / `Markup()` on dynamic values, Jinja `safe` filter on dynamic expressions, `autoescape=False` |
 | <a name="rule-mass001"></a>MASS001 | high | Rails mass assignment — `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent); Python `Model(**request.form)` / `.objects.create(**request.POST)` / `.update(request.json)` with raw request data (explicit fields and validated forms stay silent); Go gin `ShouldBindJSON` / `Bind` / `ShouldBind` and `json.Decode` / `json.Unmarshal` of the request body straight into a struct (binding into a dedicated DTO/request struct stays silent) |
-| <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent) |
+| <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent); C# `FileSystemAccessRule` granting Everyone/BUILTIN\Users FullControl/Modify/Write (named account, Read-only and Deny stay silent) |
 | <a name="rule-bind001"></a>BIND001 | medium | Service bound to `0.0.0.0` (all network interfaces) instead of `127.0.0.1` |
 | <a name="rule-ssh001"></a>SSH001 | high | SSH host-key verification disabled — paramiko `AutoAddPolicy`, Go `InsecureIgnoreHostKey`, `StrictHostKeyChecking=no`, Rails `verify_host_key: false` |
 | <a name="rule-timeout001"></a>TIMEOUT001 | medium | Python `requests` / Ruby `HTTParty` / JS `fetch`/`axios` / Rust `reqwest` / C# `HttpClient` call with no `timeout` (can hang forever) |
@@ -552,6 +552,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-kub003"></a>KUB003 | medium | Kubernetes: pod shares a host namespace (`hostNetwork`/`hostPID`/`hostIPC`) |
 | <a name="rule-kub004"></a>KUB004 | medium | Kubernetes: container image unpinned or `:latest` |
 | <a name="rule-tmo001"></a>TMO001 | medium | Go `http.ListenAndServe` / `http.Server` with no timeouts (Slowloris, app-level heuristic) |
+| <a name="rule-ses001"></a>SES001 | medium | PHP session fixation — `session_id()` called with user-controlled input (CWE-384) |
 
 Each finding carries: rule id, severity, `file:line`, code snippet, taint
 path (when tracked), *why it matters*, and a *fix suggestion*.

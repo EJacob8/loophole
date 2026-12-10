@@ -242,10 +242,21 @@ CACHE_VERSION = 76
 # sxd-xpath evaluate_xpath / Factory builds over user-built expressions
 # are now reported and caches need rescanning.
 CACHE_VERSION = 77
-# v79: CLEAR001 now checks Rust files (issue #840), so previously silent
+# v78: PERM001 now checks C# files (issue #839), so previously silent
+# FileSystemAccessRule grants of FullControl/Modify/Write to Everyone
+# are now reported and caches need rescanning.
+CACHE_VERSION = 78
+# v79: SES001 flags session_id() with user-controlled input (issue #720),
+# so previously silent session-fixation calls are now reported.
+CACHE_VERSION = 79
+# v80: XSS005 now checks Ruby files (issue #847), so previously silent
+# raw() / .html_safe calls on dynamic values are now reported and
+# caches need rescanning.
+CACHE_VERSION = 80
+# v81: CLEAR001 now checks Rust files (issue #840), so previously silent
 # FtpStream::connect(...) uses are now reported and caches need
 # rescanning.
-CACHE_VERSION = 79
+CACHE_VERSION = 81
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14913,6 +14924,81 @@ def rule_COOKIE001(ctx):
 
 
 # ---------------------------------------------------------------------------
+# SES — PHP session fixation (issue #720)
+# ---------------------------------------------------------------------------
+
+_SES001_WHY = ("Calling session_id() with an attacker-controlled value "
+               "before session_start() forces that session ID on the "
+               "current session — an attacker who can set the victim's "
+               "session ID (e.g. via a link carrying ?PHPSESSID=...) and "
+               "then gets the victim to log in owns the victim's "
+               "authenticated session (CWE-384).")
+_SES001_FIX = ("Never accept a client-supplied session ID: enable "
+               "session.use_strict_mode=1 so uninitialised IDs are "
+               "rejected, and call session_regenerate_id(true) after "
+               "login to rotate the ID.")
+
+_SES001_SINK = re.compile(r"(?<![\w$>:])session_id\s*\(")
+
+
+def rule_SES001(ctx):
+    """PHP session fixation: session_id() with user-controlled input.
+
+    Flags session_id(<tainted>) — a superglobal, or a variable assigned
+    from one, passed as the session ID — at medium (CWE-384). A literal
+    argument, a bare session_id() getter call, and session_regenerate_id()
+    stay silent, as does a variable of unknown origin with no taint
+    visible in this file (a v1 precision choice: it may be
+    server-generated, so it is not flagged without evidence).
+    Method/static calls ($obj->session_id(), Foo::session_id()) and
+    variable-function calls ($session_id(...)) are not the global
+    function and stay silent, as are sinks named only in a comment or
+    a string.
+    """
+    if ctx.lang != "php":
+        return []
+    out = []
+    for i, line in enumerate(ctx.lines, 1):
+        # Comment stripping comes first, so a sink named only in a
+        # comment stays silent.
+        code = _strip_line_comment(line, ("//", "#"))
+        matches = list(_SES001_SINK.finditer(code))
+        if not matches:
+            continue
+        # _iter_call_args yields one argument string per session_id(
+        # match on the raw line, in order — including matches inside
+        # strings — so only process the yields of matches that are
+        # real code.
+        real_idx = [j for j, m in enumerate(matches)
+                    if not _in_string(code, m.start(), "php")]
+        if not real_idx:
+            continue
+        yields = list(_iter_call_args(ctx.lines, i,
+                                      r"(?<![\w$>:])session_id"))
+        for j in real_idx:
+            if j >= len(yields):
+                continue
+            first = _first_arg(yields[j]).strip()
+            if not first:
+                continue  # getter form: session_id() returns the ID
+            if _is_constant_payload(first):
+                continue  # fixed server-side ID: not attacker-controlled
+            # Taint as of this call only: assignments after it, and
+            # reassignments to trusted data before it, do not count.
+            tainted_here = _php_tainted_asof(ctx.lines, i)
+            taint_var, taint_src = _flow_in(first, tainted_here,
+                                            ctx.lang)
+            if not (taint_var or taint_src):
+                continue
+            out.append(ctx.hit(
+                "SES001", "medium",
+                "session_id() with user-controlled session ID", i,
+                _SES001_WHY, _SES001_FIX,
+                taint=_taint_note(taint_var, taint_src, "session_id")))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # RAND004 — weak randomness (PHP)
 # ---------------------------------------------------------------------------
 
@@ -15787,7 +15873,8 @@ def rule_XSS005(ctx):
     """insertAdjacentHTML, Vue v-html, Angular bypassSecurityTrust* (js);
     template.HTML() on dynamic values, and text/template executed into
     an http.ResponseWriter (go); Markup() marking dynamic values as
-    trusted HTML (py)."""
+    trusted HTML (py); raw() / .html_safe marking dynamic values as
+    trusted HTML (rb)."""
     out = []
     if ctx.lang == "py":
         py_why = ("Markup() marks a string as trusted HTML, switching "
@@ -15846,6 +15933,79 @@ def rule_XSS005(ctx):
                     "(escaping bypass)", i, py_why, py_fix,
                     taint=_taint_note(taint_var, taint_src,
                                       "Markup.format")))
+        return out
+    if ctx.lang == "rb":
+        rb_why = ("raw() and .html_safe mark a string as trusted HTML, "
+                  "switching off Rails' automatic escaping. Anything "
+                  "user-controlled flowing into it is stored/reflected "
+                  "XSS \u2014 the same hole as template.HTML() in Go "
+                  "(XSS005) through a Rails door.")
+        rb_fix = ("Render the value as plain data and let Rails escape "
+                  "it; only mark strings you fully control as safe, "
+                  "or sanitize() / escape() the value first.")
+
+        def _rb_safe(expr):
+            e = expr.strip()
+            if _xss007_safe(e):
+                return True
+            return re.match(r"(?:\w+\.)?sanitize\s*\(", e) is not None
+
+        def _rb_fire(i, expr, sink):
+            taint_var, taint_src = ctx.flow(expr, i)
+            out.append(ctx.hit(
+                "XSS005", "high",
+                f"Dynamic content via {sink} (escaping bypass)", i,
+                rb_why, rb_fix,
+                taint=_taint_note(taint_var, taint_src, sink)))
+
+        # Masked lines keep executable interpolation visible but blank
+        # plain string contents, so a sink named inside a string
+        # literal stays silent (ERB segments are handled below).
+        masked_lines = [_rb_mask_string_contents(_code_line(l, "rb"))
+                        for l in ctx.lines]
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "rb")
+            fired = False
+            for _m, args in _rb_call_args(ctx, i, r"\braw",
+                                          masked_lines):
+                first = _first_arg(args).strip()
+                if not first or _rb_safe(first):
+                    continue
+                _rb_fire(i, first, "raw()")
+                fired = True
+                break
+            if not fired:
+                for m in re.finditer(r"\.html_safe\b", code):
+                    recv = _xss007_receiver(code[:m.start()])
+                    if not recv or _rb_safe(recv):
+                        continue
+                    _rb_fire(i, recv, "html_safe")
+                    fired = True
+                    break
+            if fired:
+                continue
+            # ERB inside a Ruby string (render inline: "<%= raw(x) %>"):
+            # the code line masks string contents, so check each ERB
+            # output segment in the original line on its own.
+            for seg in re.findall(r"<%[-=]?\s*(.*?)\s*-?%>", line):
+                seg = seg.strip()
+                if not seg or seg.startswith("#"):
+                    continue
+                hit = None
+                mraw = re.search(r"\braw\s*(?:\((.*)\))?$", seg)
+                if mraw and (mraw.group(1) is not None
+                             or seg.startswith("raw ")):
+                    expr = _first_arg(mraw.group(1) or seg[3:]).strip()
+                    if expr and not _rb_safe(expr):
+                        hit = (expr, "raw()")
+                if hit is None and ".html_safe" in seg:
+                    recv = _xss007_receiver(
+                        seg[:seg.index(".html_safe")])
+                    if recv and not _rb_safe(recv):
+                        hit = (recv, "html_safe")
+                if hit is not None:
+                    _rb_fire(i, hit[0], hit[1])
+                    break
         return out
     if ctx.lang == "go":
         go_why = ("template.HTML marks a string as trusted HTML, "
@@ -16728,6 +16888,46 @@ def rule_SEC007(ctx):
 
 def rule_PERM001(ctx):
     """World-writable file permissions (0777 / 0666)."""
+    if ctx.lang == "cs":
+        # C# (issue #839): no chmod, but an ACL granting Everyone /
+        # World / BUILTIN\Users FullControl (or Modify / Write) with
+        # AccessControlType.Allow is the same world-writable hole.
+        # A named service account, Read-only access, a Deny rule, and
+        # a sink named only in a comment or a string stay silent.
+        out = []
+        code_lines = [_code_line(line, "cs") for line in ctx.lines]
+        for i, line in enumerate(code_lines, 1):
+            if "FileSystemAccessRule" not in _strip_strings(line):
+                continue
+            for args in _iter_call_args(
+                    code_lines, i, r"\bFileSystemAccessRule"):
+                parts = _split_top_level_args(args)
+                if len(parts) < 3:
+                    continue
+                identity, rights, access = parts[0], parts[1], parts[-1]
+                world = re.search(
+                    r'"(?:Everyone|World|BUILTIN\\\\Users|'
+                    r'NT AUTHORITY\\\\Everyone)"'
+                    r"|WellKnownSidType\.(?:WorldSid|BuiltinUsersSid)",
+                    identity)
+                broad = re.search(
+                    r"FileSystemRights\.(?:FullControl|Modify|Write)\b",
+                    rights)
+                if (world and broad
+                        and "AccessControlType.Allow" in access):
+                    out.append(ctx.hit(
+                        "PERM001", "medium",
+                        "World-writable ACL (Everyone granted "
+                        "FullControl/Modify/Write)", i,
+                        "An ACL granting Everyone full control lets ANY "
+                        "local user or process read, modify or execute "
+                        "the file — the C# equivalent of chmod 0777, "
+                        "including other tenants on a shared host.",
+                        "Grant the least privilege that works: a named "
+                        "service account with Read (or the narrowest "
+                        "rights needed), never Everyone FullControl."))
+                    break
+        return out
     pats = {
         "py": [r"\bos\.chmod\s*\([^)]*0o?(?:777|666)\b",
                r"\bchmod\s*\([^)]*0o?(?:777|666)\b"],
@@ -18088,7 +18288,7 @@ def rule_EXTRACT001(ctx):
 
 
 # ---------------------------------------------------------------------------
-# Rule registry — 120 rules
+# Rule registry — 124 rules
 
 # ---------------------------------------------------------------------------
 
@@ -18185,7 +18385,7 @@ RULES = [
     ("CMP001", ("js", "py", "go", "php", "rb", "cs"), rule_CMP001),
     ("REDIR002", ("js",), rule_REDIR002),
     ("XXE002", ("js",), rule_XXE002),
-    ("XSS005", ("js", "go", "py"), rule_XSS005),
+    ("XSS005", ("js", "go", "py", "rb"), rule_XSS005),
     ("DESER002", ("js", "py"), rule_DESER002),
     ("XSS006", ("py",), rule_XSS006),
     ("DESER003", ("rb",), rule_DESER003),
@@ -18195,7 +18395,7 @@ RULES = [
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js", "rb"), rule_SEC007),
-    ("PERM001", ("js", "py", "go", "php", "rb", "rs"), rule_PERM001),
+    ("PERM001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_PERM001),
     ("BIND001", ("js", "py", "go", "php", "rb", "rs", "cs"), rule_BIND001),
     ("SSH001", ("js", "py", "go", "php", "rb", "rs"), rule_SSH001),
     ("TIMEOUT001", ("py", "rb", "js", "rs", "cs"), rule_TIMEOUT001),
@@ -18225,6 +18425,7 @@ RULES = [
     ("KUB003", ("yaml",), rule_KUB003),
     ("KUB004", ("yaml",), rule_KUB004),
     ("XPATH001", ("js", "py", "php", "rb", "cs", "rs"), rule_XPATH001),
+    ("SES001", ("php",), rule_SES001),
 
 ]
 
@@ -18341,6 +18542,8 @@ RULE_CWE = {
     "CRLF001": "CWE-113",
     "CRLF002": "CWE-113",
     "CMP001": "CWE-208",
+    # Session fixation (CWE-384).
+    "SES001": "CWE-384",
 }
 
 # Short names for the CWEs used above (MITRE titles, shortened).
@@ -18392,6 +18595,7 @@ _CWE_NAMES = {
     "CWE-347": "Improper Verification of Cryptographic Signature",
     "CWE-352": "Cross-Site Request Forgery (CSRF)",
     "CWE-377": "Insecure Temporary File",
+    "CWE-384": "Session Fixation",
     "CWE-434": "Unrestricted Upload of File with Dangerous Type",
     "CWE-470": "Use of Externally-Controlled Input to Select Classes "
                "or Code ('Unsafe Reflection')",
@@ -18732,7 +18936,7 @@ def _load_all_rule_meta():
     order. The rule functions stay the single source of truth — the
     literals are re-read from this file's AST — but the file is parsed
     a single time and the result cached, so emitting SARIF (which needs
-    all 120 rules, fired or not) stays fast. Returns {} when the file
+    all 124 rules, fired or not) stays fast. Returns {} when the file
     cannot be read.
     """
     global _ALL_RULE_META

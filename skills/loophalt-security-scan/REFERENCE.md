@@ -23,7 +23,7 @@ itself (`loophalt scan --rules`); regenerate after any rule change.
 Exit codes: `0` clean at the `--fail-on` threshold, `1` findings at or
 above it, `2` usage/environment errors (missing path, bad git ref).
 
-## Rules (123)
+## Rules (124)
 | Rule | CWE | Languages |
 | --- | --- | --- |
 | SEC001 | CWE-798 | js,py,go,php,cs,rs,rb,tf,yaml,docker |
@@ -110,7 +110,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | CMP001 | CWE-208 | js,py,go,php,rb,cs |
 | REDIR002 | CWE-601 | js |
 | XXE002 | CWE-611 | js |
-| XSS005 | CWE-79 | js,go,py |
+| XSS005 | CWE-79 | js,go,py,rb |
 | DESER002 | CWE-502 | js,py |
 | XSS006 | CWE-79 | py |
 | DESER003 | CWE-502 | rb |
@@ -119,7 +119,7 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | DISP001 | CWE-470 | rb,php,py,go |
 | SEC006 | CWE-798 | js,py,go,php,rb,cs,rs,tf,yaml,docker |
 | SEC007 | CWE-598 | py,js,rb |
-| PERM001 | CWE-732 | js,py,go,php,rb,rs |
+| PERM001 | CWE-732 | js,py,go,php,rb,rs,cs |
 | BIND001 | CWE-200 | js,py,go,php,rb,rs,cs |
 | SSH001 | CWE-295 | js,py,go,php,rb,rs |
 | TIMEOUT001 | CWE-400 | py,rb,js,rs,cs |
@@ -149,4 +149,5 @@ above it, `2` usage/environment errors (missing path, bad git ref).
 | KUB003 | CWE-200 | yaml |
 | KUB004 | CWE-829 | yaml |
 | XPATH001 | CWE-643 | js,py,php,rb,cs,rs |
+| SES001 | CWE-384 | php |
 
