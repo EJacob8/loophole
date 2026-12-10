@@ -326,6 +326,17 @@ fn cors_credentials_wildcard() {
         .allow_credentials(true); // CORS002
 }
 
+// CLEAR001 (issue #840): cleartext FTP via the ftp / suppaftp crates.
+fn cleartext_ftp() {
+    let mut ftp = FtpStream::connect("ftp.example.com:21").unwrap(); // CLEAR001
+    ftp.login("user", "secret").unwrap();
+}
+
+fn cleartext_ftp_qualified() {
+    let mut ftp = suppaftp::FtpStream::connect("ftp.example.com:21").unwrap(); // CLEAR001
+    let _ = ftp;
+}
+
 // XPath injection via sxd-xpath (issue #837): expressions built from
 // user input reach evaluate_xpath / Factory builds.
 fn xpath_user_lookup(doc: &sxd_document::dom::Document, user: &str) {

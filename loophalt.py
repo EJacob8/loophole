@@ -286,7 +286,8 @@ CACHE_VERSION = 80
 # v81: HDR002 now checks PHP files (issue #853), so previously silent
 # header() calls setting weak security-header values are now reported
 # and caches need rescanning.
-CACHE_VERSION = 81# v82: CRY007 now checks Ruby files (issue #712), so previously silent
+CACHE_VERSION = 81
+# v82: CRY007 now checks Ruby files (issue #712), so previously silent
 # BCrypt::Password.create() calls with a low cost are now reported.
 CACHE_VERSION = 82
 # v83: DESER001 now checks C# files (issue #842), so previously silent
@@ -310,6 +311,10 @@ CACHE_VERSION = 86
 # Debug.Assert / Trace.Assert calls guarding user input, auth or
 # permissions are now reported and caches need rescanning.
 CACHE_VERSION = 89
+# v90: CLEAR001 now checks Rust files (issue #840), so previously silent
+# FtpStream::connect(...) uses are now reported and caches need
+# rescanning.
+CACHE_VERSION = 90
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -18389,6 +18394,12 @@ _CLEAR001_PATS = {
     # ftp:// scheme right after the opening quote).
     "cs": [re.compile(r"\bFtpWebRequest\s*\.\s*Create\s*\("),
            re.compile(r"""\bWebRequest\s*\.\s*Create\s*\(\s*["']ftp://""")],  # loophalt: skip=REDOS002
+    # Rust (issue #840): FtpStream::connect is the ftp / suppaftp
+    # crates' plain-FTP entry point and sends credentials and data
+    # in cleartext. connect_secure is the explicit-TLS (FTPS)
+    # variant, so it stays silent — the pattern requires `connect`
+    # followed by `(`, not `connect_secure`.
+    "rs": [re.compile(r"\bFtpStream\s*::\s*connect\s*\(")],
 }
 
 
@@ -19036,7 +19047,7 @@ RULES = [
     ("PLG001", ("go",), rule_PLG001),
     ("EXC001", ("py", "js", "php", "go", "cs"), rule_EXC001),
     ("ASSERT001", ("py", "php", "cs"), rule_ASSERT001),
-    ("CLEAR001", ("js", "py", "go", "php", "rb", "cs"), rule_CLEAR001),
+    ("CLEAR001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CLEAR001),
     ("DOCK001", ("docker",), rule_DOCK001),
     ("DOCK002", ("docker",), rule_DOCK002),
     ("DOCK003", ("docker",), rule_DOCK003),

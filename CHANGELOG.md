@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
+  (the `ftp` / `suppaftp` crates, including fully-qualified
+  `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,
+  CWE-319): plain FTP sends credentials and data in cleartext. The
+  explicit-TLS variant `FtpStream::connect_secure(...)` and an SFTP
+  session via `ssh2` stay silent. Rust fixtures extended and covered
+  by selftest; `scan --rules` lists CLEAR001 with
+  `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 90.
+
 - **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
   `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
   condition guards user input, auth or permissions (`Request`,
