@@ -15,6 +15,7 @@ using System.Web;
 using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Newtonsoft.Json;
 
 public class Clean
 {
@@ -63,6 +64,14 @@ public class Clean
 
         var stream = Request.Body;
         var user = JsonSerializer.Deserialize<User>(stream);
+        // DESER004 clean (issue #505): a constant payload is inert
+        var state = new LosFormatter().Deserialize("aGVsbG8=");
+
+        // Issue #842: default settings and TypeNameHandling.None stay silent
+        var safeDeser = JsonConvert.DeserializeObject<User>(name);
+        var noneSettings = new JsonSerializerSettings { TypeNameHandling = TypeNameHandling.None };
+        var safeDeser2 = JsonConvert.DeserializeObject<object>(name, noneSettings);
+        var safeDeser3 = JsonConvert.DeserializeObject<object>("{\"name\": \"x\"}", noneSettings);
 
         var input = Console.ReadLine();
         var first = args[0];

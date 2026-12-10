@@ -14,6 +14,19 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   session via `ssh2` stay silent. Rust fixtures extended and covered
   by selftest; `scan --rules` lists CLEAR001 with
   `js,py,go,php,rb,cs,rs`; `CACHE_VERSION` 90.
+
+- **EVAL007 (fixes #367)** — new rule: Ruby `require` / `require_relative` / `load` with a user-controlled path now fire EVAL007 (critical, CWE-706) — a tainted variable (`plugin = params[:plugin]; require plugin`), a direct source (`require params[:plugin]`), or live `#{...}` interpolation of user input (`load "lib/#{params[:file]}.rb"`) — while literal paths (`require "json"`, `load "lib/tasks.rake"`) and interpolation of constants stay silent. Ruby fixtures extended and covered by selftest; 125 rules total.
+
+- **DESER001 ported to C# (fixes #842)** — `JsonConvert.DeserializeObject`
+  / `PopulateObject` on dynamic data now fires DESER001 (high when the
+  payload is user-controlled, medium for dynamic data of unknown origin,
+  CWE-502) when the call runs under `TypeNameHandling.All` / `Auto` /
+  `Arrays` / `Objects` — via a settings variable, a later property
+  assignment, or an inline settings object. A plain call with default
+  settings, `TypeNameHandling.None`, a constant payload, and a sink named
+  only in a comment stay silent. C# fixtures extended and covered by
+  selftest; `scan --rules` lists DESER001 with `js,py,php,cs`;
+  `CACHE_VERSION` 83.
 - **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
   `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
   `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
@@ -107,6 +120,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   a non-sensitive query parameter and a POST-body credential stay
   silent. Ruby fixtures extended and covered by selftest;
   `scan --rules` lists SEC007 with `py,js,rb`; `CACHE_VERSION` 73.
+
+- **DESER004 covers every unsafe .NET deserializer (fixes #505)** —
+  `LosFormatter` / `SoapFormatter` `.Deserialize(...)` and
+  `NetDataContractSerializer.ReadObject(...)` now fire DESER004
+  (high, CWE-502) alongside `BinaryFormatter`, with the finding
+  naming the deserializer used; a constant payload stays silent and
+  dynamic data of unknown origin is medium. `Request.InputStream`
+  and the classic ASP.NET `Request["..."]` indexer count as C#
+  taint sources so those shapes report high. C# fixtures extended
+  and covered by selftest; `CACHE_VERSION` 84.
 
 - **DISP001 ported to Go (fixes #716)** — reflect `MethodByName(...)`
   now fires DISP001 (high, CWE-470) when the method name is user input:
@@ -867,6 +890,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
   covered by `TestIssue141LongLines` in selftest.
 
 ### Bug fixes
+
+- **README: HDR001 PHP branch is not entrypoint-gated (fixes #904)** —
+  the HDR001 rule-table row listed PHP in the same parenthetical as
+  the entrypoint-gated languages, so a reader could transfer the
+  app-entrypoint gate to PHP and read a single-file PHP finding as a
+  false positive. The row now mirrors CSRF001's wording
+  ("entrypoint files only except PHP") and spells out that PHP fires
+  on any request-handling file, with no entrypoint gate.
+  Documentation only; no rule behaviour changes, so no
+  `CACHE_VERSION` bump.
 
 - **CMD003 stays silent on literal-assigned command variables (fixes #391)** — `exec.Command("sh", "-c", cmd)` fired whenever the last argument was a variable, even when that variable only ever held a string literal (`cmd := "ls"`), while the Python half (`x = "safe"; os.system(x)`) was already silent via the `shlex.quote()` helper (issue #385). The Go rule now resolves a same-file, single-assignment string literal for the trailing variable and treats it as a fixed command; a later reassignment to a source (`cmd = os.Args[1]`) or an augmented assignment (`cmd += os.Args[1]`) still fires, and the Python shell-safe check now treats a later augmented assignment the same way. Py/Go fixtures extended and covered by selftest; `CACHE_VERSION` is 67 in the merged tree so caches written before this fix are rescanned.
 

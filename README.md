@@ -18,7 +18,7 @@ This project is tested with BrowserStack.
 **Loophalt** is a zero-dependency static security scanner that finds the holes
 in your code — hardcoded secrets, SQL injection, XSS, command injection, weak
 crypto and more — across **JavaScript/TypeScript, Python, Go, PHP, Ruby, Rust, C#
-and Dockerfiles, plus Terraform and Kubernetes manifests**. 124 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
+and Dockerfiles, plus Terraform and Kubernetes manifests**. 125 rules, taint tracking, SARIF output — one Python file, no dependencies, no network calls.
 It also explains *why* each finding matters, suggests a fix, and can print
 mechanical fix suggestions as diffs without ever touching your files.
 
@@ -415,7 +415,7 @@ Loophalt found 3 issue(s): 1 critical, 2 high, 0 medium
   (no shell). Never concatenate input into a command string.
 ```
 
-## Rules (124)
+## Rules (125)
 The catalogue is also available as JSON — the same fields
 `scan --explain` shows — so docs and tooling need not maintain the
 list by hand:
@@ -473,6 +473,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-eval004"></a>EVAL004 | critical | Ruby `eval`/`instance_eval` with dynamic input |
 | <a name="rule-eval005"></a>EVAL005 | high | Node `vm` module executes user-controlled code (`vm.runInNewContext` / `runInThisContext` / `runInContext` / `compileFunction`) |
 | <a name="rule-eval006"></a>EVAL006 | critical | Python dynamic import (`importlib.import_module` / `__import__`) of a user-controlled module name |
+| <a name="rule-eval007"></a>EVAL007 | critical | Ruby `require` / `require_relative` / `load` with a user-controlled path |
 | <a name="rule-eval008"></a>EVAL008 | critical | JS dynamic `require()` / `import()` of a user-controlled module name |
 | <a name="rule-lib001"></a>LIB001 | high | Python `ctypes.CDLL` / `CDLL.LoadLibrary` on a user-controlled library path — loading a native library from a path the user controls runs arbitrary code |
 | <a name="rule-eval009"></a>EVAL009 | critical | PHP `create_function()` with user-controlled code (eval in disguise) |
@@ -485,7 +486,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-dbg001"></a>DBG001 | medium | Debug mode enabled (`debug=True`, `DEBUG = True`, Go `net/http/pprof` / `expvar` debug endpoints, Rails `consider_all_requests_local = true`, Ruby `binding.pry` / `byebug` / `debugger`, ASP.NET Core `UseDeveloperExceptionPage()` without an `IsDevelopment()` gate) |
 | <a name="rule-err001"></a>ERR001 | medium | Stack traces / exception details sent to client |
 | <a name="rule-proto001"></a>PROTO001 | high | Prototype pollution via deep-merge of user input (JS/TS) |
-| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`) — PHP `unserialize()` on dynamic data of unknown origin is medium |
+| <a name="rule-deser001"></a>DESER001 | high | Unsafe deserialization (`pickle`, `shelve`, `unserialize`, `yaml.load`) — PHP `unserialize()` on dynamic data of unknown origin is medium; C# `JsonConvert.DeserializeObject` / `PopulateObject` under `TypeNameHandling.All` / `Auto` / `Arrays` / `Objects` |
 | <a name="rule-nosql001"></a>NOSQL001 | high | NoSQL injection — input flowing into MongoDB-style queries (JS/TS, Python, PHP, Go mongo-driver, C# MongoDB.Driver) |
 | <a name="rule-xxe001"></a>XXE001 | high | XML external entity — XML parsers without hardening |
 | <a name="rule-redir001"></a>REDIR001 | medium | Open redirect — target taken from user input (JS/TS, Python, Go, PHP, Ruby `redirect_to`) |
@@ -502,7 +503,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-log002"></a>LOG002 | medium | Log injection — user input concatenated or interpolated into a log message (CWE-117; C# `ILogger` / Serilog included) |
 | <a name="rule-ldap001"></a>LDAP001 | high | LDAP injection via unescaped input (JS, Python, PHP, Ruby, C#, Rust) |
 | <a name="rule-xpath001"></a>XPATH001 | high | XPath injection — user input concatenated into an XPath expression (Python lxml, JS `document.evaluate`, PHP `DOMXPath::query`, Ruby Nokogiri `.xpath`/`.search`/`.at_xpath`/`.at`, C# `SelectSingleNode`/`XPathNavigator`, Rust sxd-xpath `evaluate_xpath`/`Factory::build`) |
-| <a name="rule-hdr001"></a>HDR001 | medium | Missing security headers (Express/Flask/Go net/http/PHP request handlers/ASP.NET Core minimal APIs/Rust axum and actix-web, app-level heuristic) |
+| <a name="rule-hdr001"></a>HDR001 | medium | Missing security headers (Express/Flask/Go net/http/PHP request handlers/ASP.NET Core minimal APIs/Rust axum and actix-web; app-level heuristic, entrypoint files only except PHP — PHP fires on any request-handling file, with no entrypoint gate) |
 | <a name="rule-hdr002"></a>HDR002 | medium | Security header set with a weak value — HSTS max-age below one year or missing, CSP with 'unsafe-inline'/'unsafe-eval', X-Frame-Options other than DENY/SAMEORIGIN (Express/Flask/Go net/http/PHP header(), app-level heuristic) |
 | <a name="rule-ssti001"></a>SSTI001 | high | Server-side template injection — input used AS the template (EJS/Pug/Jinja2/Go templates/Twig/Ruby ERB/Rust Tera/Handlebars) |
 | <a name="rule-cookie001"></a>COOKIE001 | medium | Cookie set without HttpOnly, or HttpOnly/Secure explicitly disabled (JS/Python/PHP/Rust, Rails `cookies[...]`) |
@@ -520,7 +521,7 @@ That writes one object per rule with `id`, `languages`, `severity`,
 | <a name="rule-xss005"></a>XSS005 | high | `insertAdjacentHTML`, Vue `v-html`, Angular `bypassSecurityTrust*`, Go `template.HTML()` on dynamic values, Go `text/template` executed into an HTTP response, Python `Markup()` on dynamic values, Ruby `raw()` / `.html_safe` on dynamic values |
 | <a name="rule-deser002"></a>DESER002 | high | `jsonpickle.decode` (Python) / `v8.deserialize` (JS) on dynamic data |
 | <a name="rule-deser003"></a>DESER003 | high | `Marshal.load` / `YAML.load` / `Oj.load` on dynamic data (Ruby) — dynamic data of unknown origin is medium; `mode: :strict` / `:compat` and `Oj.strict_load` stay clean |
-| <a name="rule-deser004"></a>DESER004 | high | `BinaryFormatter.Deserialize` on user-controlled input (C#) — dynamic data of unknown origin is medium |
+| <a name="rule-deser004"></a>DESER004 | high | Unsafe .NET deserializer on user-controlled input (C#): `BinaryFormatter` / `LosFormatter` / `SoapFormatter` `.Deserialize`, `NetDataContractSerializer` `.ReadObject` — dynamic data of unknown origin is medium |
 | <a name="rule-xss006"></a>XSS006 | high | Python `mark_safe()` / `Markup()` on dynamic values, Jinja `safe` filter on dynamic expressions, `autoescape=False` |
 | <a name="rule-mass001"></a>MASS001 | high | Rails mass assignment — `.new` / `.create` / `.update` / `.assign_attributes` / `.update_attributes` with raw `params` (Strong Parameters `.permit(...)` stays silent); Python `Model(**request.form)` / `.objects.create(**request.POST)` / `.update(request.json)` with raw request data (explicit fields and validated forms stay silent); Go gin `ShouldBindJSON` / `Bind` / `ShouldBind` and `json.Decode` / `json.Unmarshal` of the request body straight into a struct (binding into a dedicated DTO/request struct stays silent) |
 | <a name="rule-perm001"></a>PERM001 | medium | World-writable file permissions — `chmod` with 0777/0666 (ordinary 0644/0755 stay silent); C# `FileSystemAccessRule` granting Everyone/BUILTIN\Users FullControl/Modify/Write (named account, Read-only and Deny stay silent) |
