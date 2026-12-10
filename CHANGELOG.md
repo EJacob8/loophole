@@ -6,6 +6,25 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DISP001 ported to C# (fixes #846)** — `Type.GetMethod(...)`
+  now fires DISP001 (high, CWE-470) when the method name is user
+  input: a tainted variable, a direct request source
+  (`type.GetMethod(Request.Query["method"])`), a concatenation, or an
+  interpolated `$"Run_{name}"` build. `GetMethod` turns a string into
+  a method call, so a user-controlled name hands the attacker every
+  public method on the type. `GetProperty(...)` / `GetField(...)`
+  with a tainted name also fire when the result is used for a set
+  (`.SetValue(...)`); a read (`GetValue`) stays silent. A literal
+  name stays silent, as does a name checked against an allowlist
+  before the sink — a `Contains` / `ContainsKey` / `TryGetValue` /
+  `Array.IndexOf` guard, an enclosing positive guard, an exit guard,
+  a `switch` with a literal case, or an equality check against a
+  literal. A sink inside the rejection branch, a guard after the
+  sink, a reassignment after the guard, an allowlist built from
+  request input, and `||` / `&&`-weakened guards still fire. C#
+  fixtures extended and covered by selftest; `scan --rules` lists
+  DISP001 with `rb,php,py,go,cs`; `CACHE_VERSION` 91.
+
 - **CLEAR001 ported to Rust (fixes #840)** — `FtpStream::connect(...)`
   (the `ftp` / `suppaftp` crates, including fully-qualified
   `suppaftp::FtpStream::connect(...)`) now fires CLEAR001 (medium,
