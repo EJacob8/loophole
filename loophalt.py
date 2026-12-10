@@ -253,10 +253,17 @@ CACHE_VERSION = 79
 # raw() / .html_safe calls on dynamic values are now reported and
 # caches need rescanning.
 CACHE_VERSION = 80
-# v81: CLEAR001 now checks Rust files (issue #840), so previously silent
+# v81: HDR002 now checks PHP files (issue #853), so previously silent
+# header() calls setting weak security-header values are now reported
+# and caches need rescanning.
+CACHE_VERSION = 81
+# v82: CRY007 now checks Ruby files (issue #712), so previously silent
+# BCrypt::Password.create() calls with a low cost are now reported.
+CACHE_VERSION = 82
+# v90: CLEAR001 now checks Rust files (issue #840), so previously silent
 # FtpStream::connect(...) uses are now reported and caches need
 # rescanning.
-CACHE_VERSION = 81
+CACHE_VERSION = 90
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -6980,6 +6987,31 @@ def rule_CRY007(ctx):
                         f"minimum of 10)", i, why,
                         "Raise the cost: bcrypt.GenerateFromPassword(pw, 12) "
                         "or higher (OWASP recommends at least 10)."))
+        elif ctx.lang == "rb":
+            # Ruby's bcrypt gem: BCrypt::Password.create(secret, cost: N).
+            # No cost: argument means the gem default (12) and stays
+            # silent; a non-numeric cost cannot be judged statically.
+            m = re.search(
+                r"\bBCrypt::Password\.create\s*\(\s*[^,]+,\s*"
+                r"(?:cost\s*:\s*|:cost\s*=>\s*)(\d+)", line)
+            if m:
+                n = int(m.group(1))
+                if n < 10:
+                    severity = "high" if n <= 4 else "medium"
+                    why = (
+                        "A bcrypt hash with a trivial cost factor is "
+                        "barely better than a fast hash — 2^4 iterations "
+                        "fall to brute force on modern hardware."
+                        if n <= 4
+                        else "A bcrypt hash with a low cost factor is cheaper "
+                        "to brute-force than the recommended minimum."
+                    )
+                    out.append(ctx.hit(
+                        "CRY007", severity,
+                        f"bcrypt cost factor {n} (below the recommended "
+                        f"minimum of 10)", i, why,
+                        "Raise the cost: BCrypt::Password.create(pw, "
+                        "cost: 12) or higher (OWASP recommends at least 10)."))
         elif ctx.lang == "rs":
             m = re.search(
                 r"\bbcrypt::(?:hash|hash_with_result)\s*\(\s*[^,]+,\s*(\d+)",
@@ -14272,7 +14304,10 @@ def rule_HDR002(ctx):
     one year (or missing entirely), a CSP containing 'unsafe-inline'
     / 'unsafe-eval', and an X-Frame-Options value other than DENY /
     SAMEORIGIN. Same languages and entrypoint gating as HDR001
-    (js/py/go); a bare mention in a comment stays silent.
+    (js/py/go); PHP (issue #853) has no framework entrypoint to
+    gate on, so a file counts when it sends one of the three headers
+    with a header() call — a Location: redirect alone is not a
+    security header. A bare mention in a comment stays silent.
     """
     text = "\n".join(ctx.lines)
     if ctx.lang == "js":
@@ -14289,6 +14324,17 @@ def rule_HDR002(ctx):
         if not re.search(r"ListenAndServe(TLS)?\s*\(|ServeTLS\s*\(|http\.Server\s*\{|"
                          r"http\.HandleFunc\s*\(|(?:http|mux)\.Handle\s*\(|"
                          r"mux\.NewRouter\s*\(|http\.NewServeMux\s*\(", text):
+            return []
+    elif ctx.lang == "php":
+        # PHP has no framework entrypoint to gate on: a file that sends
+        # headers is itself the response. Require a header() call naming
+        # one of the three judged headers — a Location: redirect, a
+        # header name held in a variable, or a bare mention in a comment
+        # does not count, and the per-line loop below only judges HSTS /
+        # CSP / X-Frame-Options lines anyway.
+        if not re.search(
+                r"(?i)\bheader\s*\(\s*['\"](?:Strict-Transport-Security|"
+                r"Content-Security-Policy|X-Frame-Options)\b", text):
             return []
     else:
         return []
@@ -18334,7 +18380,7 @@ RULES = [
     ("CRY001", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY001),
     ("CRY002", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY002),
     ("CRY006", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY006),
-    ("CRY007", ("js", "py", "cs", "php", "go", "rs"), rule_CRY007),
+    ("CRY007", ("js", "py", "cs", "php", "go", "rb", "rs"), rule_CRY007),
     ("CRY003", ("js", "py", "go", "php", "cs"), rule_CRY003),
     ("CRY004", ("js", "py", "go", "php", "rb", "cs", "rs"), rule_CRY004),
     ("EVAL001", ("js", "py", "go", "php"), rule_EVAL001),
@@ -18371,7 +18417,7 @@ RULES = [
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
-    ("HDR002", ("js", "py", "go"), rule_HDR002),
+    ("HDR002", ("js", "py", "go", "php"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php", "rb", "rs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
