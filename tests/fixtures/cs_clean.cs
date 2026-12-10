@@ -341,4 +341,12 @@ public void GrantServiceAccount(string path)
     var denied = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Deny); // PERM001-safe: deny rule
     // var commented = new FileSystemAccessRule("Everyone", FileSystemRights.FullControl, AccessControlType.Allow); // PERM001-safe: commented out
     var quoted = "new FileSystemAccessRule(\"Everyone\", FileSystemRights.FullControl, AccessControlType.Allow)"; // PERM001-safe: string literal
+// --- Issue #851: ASSERT001-safe internal-invariant asserts and real checks ---
+public void TransferChecked(Account account, decimal amount, string currentUser)
+{
+    Debug.Assert(amount > 0); // ASSERT001-safe: internal invariant, no user/auth value
+    Debug.Assert(account != null); // ASSERT001-safe: null check on a local object
+    if (account.Owner != currentUser) throw new UnauthorizedAccessException(); // ASSERT001-safe: real check
+    // Debug.Assert(User.Identity.IsAuthenticated); // ASSERT001-safe: commented out
+    var s = "Debug.Assert(User.Identity.IsAuthenticated)"; // ASSERT001-safe: inside a string
 }

@@ -6,6 +6,17 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **ASSERT001 ported to C# (fixes #851)** — `Debug.Assert(...)` /
+  `Trace.Assert(...)` now fire ASSERT001 (medium, CWE-617) when the
+  condition guards user input, auth or permissions (`Request`,
+  `user`, `auth`, `token`, `permission`, `role`, `session` and
+  friends), mirroring the Python and PHP branches: `Debug.Assert`
+  is stripped from Release builds, so such a check silently
+  disappears in production. A `Debug.Assert` on a pure internal
+  invariant, a real `if`/`throw` check, and assert-shaped text in a
+  comment or a string stay silent. C# fixtures extended and covered
+  by selftest; `scan --rules` lists ASSERT001 with `py,php,cs`;
+
 - **CRY005 ported to Rust (fixes #835)** — a zero IV (an all-zero
   array repeat such as `GenericArray::from_slice(&[0u8; 16])`,
   `&[0; 16]` or `vec![0; 16]`) now fires CRY005 (medium, CWE-327)
