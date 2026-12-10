@@ -357,6 +357,7 @@ EXPECTED = {
                      "CRY003", "CRY004", "SEC003", "SEC004", "PATH002", "XPATH001", "CRY006",
                      "DISP001", "ASSERT001", "HDR001", "CLEAR001", "AUTH001", "EXC001", "CSRF001", "SES001"},
     "mail_php.php": {"CRLF002"},
+    "hdr002_vuln.php": {"HDR002", "SEC002"},
     "mixed_vuln.py": {"SEC003", "SEC004", "SEC005", "PATH002", "CORS001",
                       "DBG001", "HDR002"},
     "v2_vuln.js": {"SSTI001", "COOKIE001", "TLS003", "CORS002", "CRLF001",
@@ -459,7 +460,7 @@ PINNED_MATRIX = {
     ("EVAL006", "py"), ("EVAL008", "js"), ("EVAL009", "php"), ("LIB001", "py"), ("EXC001", "cs"), ("EXC001", "go"), ("EXC001", "js"), ("EXC001", "php"), ("EXC001", "py"), ("EXTRACT001", "js"), ("EXTRACT001", "py"),
     ("HDR001", "go"), ("HDR001", "js"), ("HDR001", "php"), ("HDR001", "py"),
     ("HDR001", "cs"), ("HDR001", "rs"),
-    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
+    ("HDR002", "go"), ("HDR002", "js"), ("HDR002", "py"), ("HDR002", "php"), ("JWT001", "cs"), ("JWT001", "go"), ("JWT001", "js"), ("JWT001", "php"), ("JWT001", "py"),
      ("JWT001", "rs"),
     ("JWT002", "go"), ("JWT002", "js"), ("JWT002", "php"), ("JWT002", "py"),
     ("JWT002", "rb"), ("KUB001", "yaml"), ("KUB002", "yaml"), ("KUB003", "yaml"),
@@ -3144,6 +3145,76 @@ class TestFixtures(unittest.TestCase):
             "}\n", ".go")), 1,
             "Go app must fire HDR002 for ALLOWALL, not for a "
             "one-year max-age")
+
+    def test_issue853_hdr002_php_weak_header_values(self):
+        """Issue #853: HDR002 ported to PHP — a header() call setting
+        a security header with a weak value fires (medium): an HSTS
+        max-age below one year (or missing entirely), a CSP containing
+        'unsafe-inline' / 'unsafe-eval', and an X-Frame-Options value
+        other than DENY / SAMEORIGIN. Strong values, a Location:
+        redirect on its own, a weak value named only in a comment, and
+        a value held in a variable stay silent. PHP has no framework
+        entrypoint to gate on, so a file counts when it sends one of
+        the three headers with header()."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def hdr002(source):
+            with tempfile.NamedTemporaryFile(
+                    suffix=".php", mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "HDR002"]
+            finally:
+                os.unlink(path)
+
+        # The issue's acceptance fixture: exactly three findings, one
+        # per weak header — and HDR001 stays silent, since headers
+        # are present.
+        weak_php = (
+            "<?php\n"
+            "header('Strict-Transport-Security: max-age=60');\n"
+            "header(\"Content-Security-Policy: default-src 'self' "
+            "'unsafe-inline'\");\n"
+            "header(\"X-Frame-Options: ALLOWALL\");\n")
+        hits = hdr002(weak_php)
+        self.assertEqual(len(hits), 3,
+                         "the issue fixture must fire HDR002 three times")
+        self.assertEqual({h.line for h in hits}, {2, 3, 4},
+                         "HDR002 must report on the weak-header lines")
+        self.assertTrue(all(h.severity == "medium" for h in hits))
+        # Strong values stay silent.
+        self.assertEqual(hdr002(
+            "<?php\n"
+            "header('Strict-Transport-Security: "
+            "max-age=31536000; includeSubDomains');\n"
+            "header(\"Content-Security-Policy: default-src 'self'\");\n"
+            "header(\"X-Frame-Options: DENY\");\n"), [],
+            "strong header values must stay silent")
+        # X-Frame-Options SAMEORIGIN is strong; an HSTS value with no
+        # max-age fires; a commented-out weak value and a variable
+        # value stay silent.
+        self.assertEqual(len(hdr002(
+            "<?php\n"
+            "header(\"X-Frame-Options: SAMEORIGIN\");\n"
+            "header('Strict-Transport-Security: includeSubDomains');\n"
+            )), 1,
+            "SAMEORIGIN must stay silent and a missing max-age must fire")
+        self.assertEqual(hdr002(
+            "<?php\n"
+            "// header(\"Content-Security-Policy: default-src 'self' "
+            "'unsafe-inline'\");\n"
+            "$header = \"Strict-Transport-Security: max-age=60\";\n"
+            "header($header);\n"), [],
+            "a commented-out weak value and a variable value must "
+            "stay silent")
+        # A Location: redirect on its own is not a security header.
+        self.assertEqual(hdr002(
+            "<?php\n"
+            "header('Location: /dashboard');\n"), [],
+            "a Location: redirect alone must stay silent")
 
     def test_issue368_dos001_unbounded_body_read(self):
         """Issue #368: DOS001 — io.ReadAll / ioutil.ReadAll on a
@@ -12055,12 +12126,14 @@ class TestCache(unittest.TestCase):
         XPATH001 was ported to Rust (issue #837), and to 78 when
         PERM001 was ported to C# (issue #839), and to 79 when
         SES001 was added for PHP session fixation (issue #720), and to
-        80 when XSS005 was ported to Ruby (issue #847); the version-3
+        80 when XSS005 was ported to Ruby (issue #847), and to 81 when
+        HDR002 was ported to PHP (issue #853); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 80,
-                         "CACHE_VERSION must be 80 after the XSS005 Ruby port "
+        self.assertEqual(loophalt.CACHE_VERSION, 81,
+                         "CACHE_VERSION must be 81 after the HDR002 PHP port "
+                         "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "
