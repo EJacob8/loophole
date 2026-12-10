@@ -264,6 +264,11 @@ CACHE_VERSION = 82
 # TypeNameHandling switched on are now reported and caches need
 # rescanning.
 CACHE_VERSION = 83
+# v84: SQLI001-SQLI004 no longer flag values that pass through a scalar
+# cast (issue #903) — (int)$_GET['id'], int(...), strconv.Atoi/Itoa,
+# Number(...) — so previously flagged clean casts are now silent and
+# caches need rescanning.
+CACHE_VERSION = 84
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -4379,6 +4384,8 @@ def _sqli_js(ctx):
         for args in _iter_call_args(ctx.lines, i, r"\.(query|execute)"):
             first = _first_arg(args).strip()
             taint_var, taint_src = ctx.flow(args, i)
+            if _sqli_scalar_only(ctx, args, i, "js"):
+                continue
             if ("${" in first
                     or re.search(r"['\"`]\s*\+\s*|\+\s*['\"`]", first)
                     or first in ctx.formatted_at(i)):
@@ -4464,6 +4471,8 @@ def _sqli_py(ctx):
                    or first in ctx.formatted_at(i))
         has_placeholder = ("?" in first or "%s" in first
                            or re.search(r":\w|%\(", first) is not None)
+        if _sqli_scalar_only(ctx, args, i, "py"):
+            continue
         if dynamic:
             out.append(ctx.hit("SQLI002", "high",
                                "SQL injection via string formatting (Python)",
@@ -4487,6 +4496,8 @@ def _sqli_go(ctx):
             continue
         first = _first_arg(args).strip()
         taint_var, taint_src = ctx.flow(args, i)
+        if _sqli_scalar_only(ctx, args, i, "go"):
+            continue
         if ("fmt.Sprintf" in first
                 or re.search(r'"\s*\+\s*|\+\s*"', first) is not None
                 or first in ctx.formatted_at(i)):
@@ -4527,6 +4538,8 @@ def _sqli_php(ctx):
         for args in sink_args:
             # mysqli_query($conn, $sql): the query may be the 2nd arg
             taint_var, taint_src = ctx.flow(args, i)
+            if _sqli_scalar_only(ctx, args, i, "php"):
+                continue
             formatted_hit = any(word_in(args, v) for v in ctx.formatted_at(i))
             if (re.search(r"""\$\w+\s*\.\s*['"]|['"]\s*\.\s*\$\w+""", args)  # loophalt: skip=REDOS002
                     or formatted_hit):
@@ -10633,16 +10646,28 @@ _PHP_SCALAR_ONLY_RE = re.compile(
 
 
 # Go scalar conversions of a request read (strconv.Atoi(r.FormValue("id")),
-# int64(q)): the value is a scalar, so it cannot smuggle an operator
-# array or $where — same idea as the PHP scalar handling above.
+# strconv.Itoa(id), int64(q)): the value is a scalar, so it cannot smuggle
+# an operator array or $where — same idea as the PHP scalar handling above.
 _GO_SCALAR_CALL_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:strconv\.(?:Atoi|ParseInt|ParseUint|ParseFloat"
+    r"(?<![A-Za-z0-9_])(?:strconv\.(?:Atoi|Itoa|ParseInt|ParseUint|ParseFloat"
     r"|ParseBool)|(?:int|int8|int16|int32|int64|uint|uint8|uint16|uint32"
     r"|uint64|float32|float64|bool))\s*\(")
 _GO_SCALAR_ONLY_RE = re.compile(
-    r"\s*(?:strconv\.(?:Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)"
+    r"\s*(?:strconv\.(?:Atoi|Itoa|ParseInt|ParseUint|ParseFloat|ParseBool)"
     r"|(?:int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64"
     r"|float32|float64|bool))\s*\(.*\)\s*;?\s*")
+
+
+# Python scalar conversions of a request read (int(request.args.get('n'))):
+# the value is a scalar, so it cannot carry SQL syntax — same idea as
+# the PHP/Go scalar handling above (issue #903).
+_PY_SCALAR_ONLY_RE = re.compile(
+    r"\s*(?:int|float)\s*\(.*\)\s*;?\s*")
+
+# JS scalar conversions of a request read (Number(req.query.n)):
+# same idea (issue #903).
+_JS_SCALAR_ONLY_RE = re.compile(
+    r"\s*(?:Number|parseInt|parseFloat)\s*\(.*\)\s*;?\s*")
 
 
 def _go_strip_scalar(text):
@@ -10683,6 +10708,101 @@ def _go_strip_scalar(text):
         out.append("0")
         i = j + 1
     return "".join(out)
+
+
+_SCALAR_CALL_RES = {
+    "py": re.compile(r"(?<![A-Za-z0-9_])(?:int|float)\s*\("),
+    "js": re.compile(r"(?<![A-Za-z0-9_$])(?:Number|parseInt|parseFloat)\s*\("),
+}
+
+
+def _strip_scalar_calls(text, lang):
+    """Text with scalar-conversion calls replaced by "0" (issue #903).
+
+    Paren-aware: int(request.args.get('n')) nests a call, so a flat
+    [^)]* cannot span it. A scalar result cannot carry SQL syntax, so
+    it is inert for the SQL rules. PHP reuses the existing
+    superglobal-cast pattern; Go reuses _go_strip_scalar.
+    """
+    if lang == "php":
+        return _PHP_SCALAR_SRC_RE.sub("0", text)
+    if lang == "go":
+        return _go_strip_scalar(text)
+    call_re = _SCALAR_CALL_RES.get(lang)
+    if call_re is None:
+        return text
+    out = []
+    i = 0
+    while True:
+        m = call_re.search(text, i)
+        if not m:
+            out.append(text[i:])
+            break
+        out.append(text[i:m.start()])
+        depth = 0
+        j = m.end() - 1  # at the opening paren
+        in_str = None
+        while j < len(text):
+            ch = text[j]
+            if in_str:
+                if ch == "\\":
+                    j += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+            elif ch in "\"'`":
+                in_str = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        out.append("0")
+        i = j + 1
+    return "".join(out)
+
+
+_SQLI_SCALAR_ONLY = {
+    "php": _PHP_SCALAR_ONLY_RE,
+    "go": _GO_SCALAR_ONLY_RE,
+    "py": _PY_SCALAR_ONLY_RE,
+    "js": _JS_SCALAR_ONLY_RE,
+}
+
+
+def _sqli_scalar_only(ctx, text, lineno, lang):
+    """True when every dynamic part of a SQL sink argument is a scalar
+    cast (issue #903): a numeric cast cannot carry SQL syntax, so the
+    value is inert for the SQL rules.
+
+    Mirrors the NOSQL001 scalar guard: a tainted variable counts only
+    when its last assignment is exactly a scalar conversion, and raw
+    request data reaching the sink outside a cast (inline, or via
+    another variable) keeps the hit. A sink with no scalar part at
+    all returns False, so untainted string building keeps its
+    existing behaviour.
+    """
+    stripped = _strip_scalar_calls(text, lang)
+    if any(re.search(p, stripped) for p in TAINT_SOURCES[lang]):
+        return False
+    asof = ctx.taint_asof(lineno)
+    mentioned = [v for v in asof if word_in(text, v)]
+    if lang == "go":
+        # The file-wide taint map does not track function scope, so a
+        # same-named variable tainted in another function must not
+        # block the guard — NOSQL001 drops such taint the same way
+        # (_go_var_in_scope). A tuple assignment (id, _ := Atoi(...))
+        # taints only `_`, so the sink's id is out of scope here and
+        # the stripped strconv.Itoa call is what proves it scalar.
+        mentioned = [v for v in mentioned
+                     if _go_var_in_scope(ctx, v, lineno)]
+    if not mentioned:
+        return stripped != text
+    pat = _SQLI_SCALAR_ONLY.get(lang)
+    return pat is not None and all(
+        pat.fullmatch(asof[v] or "") for v in mentioned)
 
 
 def _go_balance(text):
