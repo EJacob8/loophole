@@ -315,6 +315,10 @@ CACHE_VERSION = 89
 # FtpStream::connect(...) uses are now reported and caches need
 # rescanning.
 CACHE_VERSION = 90
+# v91: DISP001 now checks C# files (issue #846), so previously silent
+# Type.GetMethod / GetProperty / GetField reflection dispatches on
+# user-controlled names are now reported and caches need rescanning.
+CACHE_VERSION = 91
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -7816,7 +7820,8 @@ def rule_EVAL007(ctx):
 # DISP001 — dynamic dispatch on user-controlled input: Ruby send /
 # public_send / __send__ / constantize, PHP call_user_func and variable
 # method calls / variables, Python getattr / setattr / __getattribute__ /
-# __setattr__ / operator.attrgetter, Go reflect MethodByName
+# __setattr__ / operator.attrgetter, Go reflect MethodByName, C#
+# Type.GetMethod / GetProperty / GetField on a user-controlled name
 # ---------------------------------------------------------------------------
 
 def _rb_allowlist_hit(code, name):
@@ -8282,6 +8287,401 @@ def _go_disp_allowlisted(ctx, var, lineno, sink_col):
     return False
 
 
+def _cs_paren_text(code, open_pos):
+    """(text, end) for the (...) starting at code[open_pos] == '('.
+
+    end is the index just after the matching ')', or None when the
+    parens never balance on this line — a condition split over lines
+    is not recognised as a guard, so the sink then fires, as with the
+    Go branch's single-line guards."""
+    depth = 0
+    j = open_pos
+    while j < len(code):
+        ch = code[j]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return code[open_pos + 1:j], j + 1
+        j += 1
+    return None, None
+
+
+def _cs_disp_negated(cond, m):
+    """True if the guard match m in cond is negated: `!`-prefixed
+    (allowing an opening paren, as in `!(allowed.Contains(name))`)
+    or compared `== false` / `!= true`."""
+    if re.search(r"!\s*\(?\s*$", cond[:m.start()]):
+        return True
+    return re.match(r"\s*(?:==\s*false|!=\s*true)\b",
+                    cond[m.end():]) is not None
+
+
+def _cs_disp_condition_guards(cond, lineno, ctx):
+    """[(var, negated)] validated by an `if` condition (C# DISP001).
+
+    Recognised validations, all on the condition line itself:
+    `collection.Contains(var)` / `.ContainsKey(var)` /
+    `.TryGetValue(var, ...)` and `Array.IndexOf(collection, var)`,
+    plus `var == "literal"` / `"literal" == var` / `var is "literal"`
+    (literals are blanked to `""` by _strip_strings before this runs).
+    A collection built from user input is no allowlist, so a tainted
+    collection voids the guard. `||` between positive checks weakens
+    them (either may hold) and `&&` between negated checks weakens
+    those (either may fail), so such guards do not count — mirroring
+    the Go branch's `||` / `&&` rules (issue #716).
+    """
+    found = []  # (var, negated, collection or None)
+    for m in re.finditer(
+            r"(\w+)\s*\.\s*(?:Contains|ContainsKey|TryGetValue)\s*\(\s*"
+            r"([A-Za-z_]\w*)", cond):
+        found.append((m.group(2), _cs_disp_negated(cond, m), m.group(1)))
+    for m in re.finditer(
+            r"Array\s*\.\s*IndexOf\s*\(\s*(\w+)\s*,\s*([A-Za-z_]\w*)",
+            cond):
+        found.append((m.group(2), _cs_disp_negated(cond, m), m.group(1)))
+    for m in re.finditer(r"([A-Za-z_]\w*)\s*==\s*\"\"", cond):
+        found.append((m.group(1), _cs_disp_negated(cond, m), None))
+    for m in re.finditer(r"\"\"\s*==\s*([A-Za-z_]\w*)", cond):
+        found.append((m.group(1), _cs_disp_negated(cond, m), None))
+    for m in re.finditer(r"([A-Za-z_]\w*)\s+is\s+\"\"", cond):
+        found.append((m.group(1), _cs_disp_negated(cond, m), None))
+    if not found:
+        return []
+    has_or = "||" in cond
+    has_and = "&&" in cond
+    tainted = ctx.taint_asof(lineno)
+    out = []
+    for var, negated, collection in found:
+        if not negated and has_or:
+            continue
+        if negated and has_and:
+            continue
+        if collection is not None and collection in tainted:
+            continue
+        out.append((var, negated))
+    return out
+
+
+# Tokens the C# guard scan walks, in the same single-pass style as
+# _dbg001_cs: if/else/switch, case/default clauses, braces, statement
+# ends, exits, and assignments (a reassignment voids a guard on the
+# old value). The assignment alternatives also match `+=` / `-=` /
+# `++` / `--`; `==` and `=>` are excluded by the lookahead.
+_CS_DISP_TOKEN = re.compile(
+    r"\bif\s*\(|\belse\b|\bswitch\s*\(|\bcase\b[^:]*:|\bdefault\s*:"
+    r"|[{};]|\b(?:return|throw|continue|break)\b"
+    r"|(?<![\w.])([A-Za-z_]\w*)\s*(?:=(?![=>])|\+=|-=)"
+    r"|(?<![\w.])([A-Za-z_]\w*)\s*(?:\+\+|--)"
+    r"|(?:\+\+|--)\s*([A-Za-z_]\w*)")
+
+
+def _cs_disp_guard_snapshots(ctx):
+    """Per-line guard snapshots for DISP001's C# branch.
+
+    Returns [(guarded, switch_var, switch_literal)] per line index:
+    guarded is the set of variable names validated against an
+    allowlist at the start of the line (enclosing positive guards and
+    exit guards already passed in the current block); switch_var is
+    the variable of the innermost enclosing `switch` statement and
+    switch_literal is True when the sink would run under a `case`
+    listing only string literals.
+
+    One forward pass with a brace stack, as in _dbg001_cs: an
+    `if (guard) { ... }` block guards its body, an `if (!guard)` block
+    that exits at its top level guards the rest of the enclosing
+    block (brace-less `if (!guard) return;` too), and the `else` of a
+    negated guard is guarded for that variable. A reassignment of a
+    variable voids its guards from that point on. A brace-less
+    positive guard on the previous line is covered by the sink check;
+    a brace-less `else` body is not tracked.
+    """
+    n = len(ctx.lines)
+    snaps = [None] * n
+    # One frame per open `{` block. guarded: vars validated for the
+    # rest of this block. switch_var / switch_clause: the switch this
+    # block belongs to and its current case clause ("literal" /
+    # "other" / None). if_neg: vars whose negated check guards the
+    # code after this if-block, when if_exits.
+    stack = [{"guarded": set(), "switch_var": None,
+              "switch_clause": None, "if_neg": [], "if_exits": False,
+              "is_if": False}]
+    pending = []          # [(var, negated)] of an if awaiting its body
+    pending_is_if = False
+    pending_switch = None  # var of a switch awaiting its body
+    pending_else = []     # vars guarded by an else of a negated if
+    last_if_neg = []      # negated vars of the if-block just closed
+    for i, raw in enumerate(ctx.lines):
+        code = _strip_strings(_code_line(raw, "cs"))
+        guarded = set()
+        for fr in stack:
+            guarded |= fr["guarded"]
+        sw_var, sw_lit = None, False
+        for fr in reversed(stack):
+            if fr["switch_var"] is not None:
+                sw_var = fr["switch_var"]
+                sw_lit = fr["switch_clause"] == "literal"
+                break
+        snaps[i] = (guarded, sw_var, sw_lit)
+        pos = 0
+        paren_depth = 0
+        prev_end = 0
+        while True:
+            m = _CS_DISP_TOKEN.search(code, pos)
+            if not m:
+                break
+            seg = code[prev_end:m.end()]
+            paren_depth += seg.count("(") - seg.count(")")
+            tok = m.group(0)
+            pos = m.end()
+            prev_end = m.end()
+            if tok.startswith("if") and tok[2:3] in (" ", "\t", "("):
+                cond, _end = _cs_paren_text(code, m.end() - 1)
+                guards = (_cs_disp_condition_guards(cond, i + 1, ctx)
+                          if cond is not None else [])
+                if pending_is_if:
+                    # Nested brace-less if: both conditions must hold
+                    # for the body to run, so both guard it.
+                    pending = pending + guards
+                else:
+                    pending = guards
+                pending_is_if = True
+                if pending_else:
+                    pending = pending + [(v, False)
+                                         for v in pending_else]
+                    pending_else = []
+                pending_switch = None
+            elif tok == "else":
+                pending_else = list(last_if_neg)
+                last_if_neg = []
+                pending = []
+                pending_is_if = False
+            elif tok.startswith("switch") and tok[6:7] in (" ", "\t", "("):
+                cond, _end = _cs_paren_text(code, m.end() - 1)
+                pending_switch = None
+                if cond is not None:
+                    c = cond.strip()
+                    if re.fullmatch(r"[A-Za-z_]\w*", c):
+                        pending_switch = c
+                pending = []
+                pending_is_if = False
+            elif tok == "{":
+                frame = {"guarded": set(), "switch_var": None,
+                         "switch_clause": None, "if_neg": [],
+                         "if_exits": False, "is_if": False}
+                if pending_is_if:
+                    frame["is_if"] = True
+                    for var, neg in pending:
+                        if neg:
+                            frame["if_neg"].append(var)
+                        else:
+                            frame["guarded"].add(var)
+                if pending_else:
+                    frame["guarded"] |= set(pending_else)
+                if pending_switch is not None:
+                    frame["switch_var"] = pending_switch
+                stack.append(frame)
+                pending = []
+                pending_is_if = False
+                pending_switch = None
+                pending_else = []
+            elif tok == "}":
+                if len(stack) > 1:
+                    frame = stack.pop()
+                    if frame["is_if"]:
+                        last_if_neg = list(frame["if_neg"])
+                        if frame["if_neg"] and frame["if_exits"]:
+                            stack[-1]["guarded"] |= set(frame["if_neg"])
+                pending = []
+                pending_is_if = False
+                pending_switch = None
+                pending_else = []
+            elif tok == ";":
+                if paren_depth == 0:
+                    # A brace-less statement ended (a `;` inside a
+                    # for-header does not end the guarded statement).
+                    pending = []
+                    pending_is_if = False
+                    pending_switch = None
+                    pending_else = []
+            elif tok.startswith("case") and (
+                    len(tok) == 4 or not (tok[4].isalnum()
+                                          or tok[4] == "_")):
+                frame = stack[-1]
+                if frame["switch_var"] is not None:
+                    header = tok[len("case"):].rstrip(":").strip()
+                    header = re.split(r"\bwhen\b", header)[0]
+                    rest = header.replace('""', "").replace(",", "")
+                    frame["switch_clause"] = (
+                        "literal" if not rest.strip() else "other")
+            elif tok.startswith("default") and (
+                    len(tok) == 7 or not (tok[7].isalnum()
+                                          or tok[7] == "_")):
+                frame = stack[-1]
+                if frame["switch_var"] is not None:
+                    frame["switch_clause"] = "other"
+            elif tok in ("return", "throw", "continue", "break"):
+                if pending_is_if:
+                    # Brace-less exit guard: `if (!guard) return;`
+                    # guards the rest of the enclosing block.
+                    for var, neg in pending:
+                        if neg:
+                            stack[-1]["guarded"].add(var)
+                    pending = []
+                    pending_is_if = False
+                elif stack[-1]["is_if"]:
+                    stack[-1]["if_exits"] = True
+            else:  # an assignment (or ++ / --) to a variable
+                var = next(g for g in m.groups() if g)
+                for fr in stack:
+                    fr["guarded"].discard(var)
+                    if fr["switch_var"] == var:
+                        fr["switch_clause"] = "other"
+    return snaps
+
+
+def _cs_last_reassign(text, var):
+    """Start index of the last reassignment of var in text, or -1."""
+    last = -1
+    pat = re.compile(
+        r"(?<![\w.])" + re.escape(var) +
+        r"\s*(?:=(?![=>])|\+=|-=|\+\+|--)"
+        r"|(?:\+\+|--)\s*" + re.escape(var) + r"(?![\w])")
+    for m in pat.finditer(text):
+        last = m.start()
+    return last
+
+
+def _cs_disp_prefix_guarded(ctx, prefix, var, lineno):
+    """Start index of the last same-line guard validating var, or -1.
+
+    An `if (...)` before the sink whose condition checks var against
+    an allowlist, or a `switch (var)` with a literal `case` before
+    the sink — the brace-less / same-line counterparts of the
+    snapshot guards."""
+    last = -1
+    for m in re.finditer(r"\bif\s*\(", prefix):
+        cond, _end = _cs_paren_text(prefix, m.end() - 1)
+        if cond is None:
+            continue
+        guards = _cs_disp_condition_guards(cond, lineno, ctx)
+        if any(v == var and not neg for v, neg in guards):
+            last = m.start()
+    for m in re.finditer(r"\bswitch\s*\(", prefix):
+        cond, _end = _cs_paren_text(prefix, m.end() - 1)
+        if cond is None or cond.strip() != var:
+            continue
+        rest = prefix[m.end():]
+        cases = list(re.finditer(r"\bcase\b([^:]*):|\bdefault\s*:",
+                                 rest))
+        if not cases:
+            continue
+        last_case = cases[-1]
+        if last_case.group(0).startswith("default"):
+            continue
+        header = re.split(r"\bwhen\b", last_case.group(1))[0]
+        if not header.replace('""', "").replace(",", "").strip():
+            last = m.end() + last_case.start()
+    return last
+
+
+def _cs_disp_allowlisted(ctx, snapshots, var, lineno, sink_col):
+    """True if var was checked against an allowlist before the
+    GetMethod / GetProperty / GetField sink at lineno (issue #846).
+
+    The snapshot guards (enclosing positive guards, exit guards, the
+    else of a negated guard, literal switch cases) cover guards on
+    earlier lines; same-line guards and a brace-less guard on the
+    previous line are checked here. A reassignment of var between
+    the guard and the sink voids the guard, including one on the
+    sink's own line before the call."""
+    guarded, sw_var, sw_lit = snapshots[lineno - 1]
+    line = _strip_strings(_code_line(ctx.lines[lineno - 1], "cs"))
+    prefix = line[:sink_col]
+    reassign = _cs_last_reassign(prefix, var)
+    guard_pos = _cs_disp_prefix_guarded(ctx, prefix, var, lineno)
+    if guard_pos > reassign:
+        return True
+    if reassign >= 0:
+        return False
+    if var in guarded:
+        return True
+    if sw_var == var and sw_lit:
+        return True
+    # Brace-less guard on the previous line: `if (guard)` with no
+    # `{` or statement after it guards the next statement, which is
+    # this sink when it is the first statement on its line.
+    if lineno >= 2 and ";" not in prefix:
+        prev = _strip_strings(_code_line(ctx.lines[lineno - 2], "cs"))
+        m = re.search(r"\bif\s*\(", prev)
+        if m:
+            cond, end = _cs_paren_text(prev, m.end() - 1)
+            if cond is not None and end is not None \
+                    and not prev[end:].strip():
+                guards = _cs_disp_condition_guards(cond, lineno - 1, ctx)
+                if any(v == var and not neg for v, neg in guards):
+                    return True
+    return False
+
+
+def _cs_disp_set_after(ctx, i, sink_m):
+    """True if a GetProperty/GetField result is used for a set.
+
+    A chained `.SetValue(` right after the call counts, as does a
+    `.SetValue(` on the variable the call's result was assigned to,
+    on a later line in the same block. A read (GetValue) or an unused
+    result is inert metadata, not a dispatch write."""
+    stripped = [_strip_strings(_code_line(l, "cs")) for l in ctx.lines]
+    text = "\n".join(stripped[i - 1:])
+    # The sink match ends just after its opening paren, at the same
+    # offset in the joined text: find the matching close paren.
+    depth = 1
+    j = sink_m.end()
+    end = None
+    while j < len(text):
+        ch = text[j]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                end = j
+                break
+        j += 1
+    if end is not None and re.match(r"\s*\.\s*SetValue\s*\(",
+                                    text[end + 1:]):
+        return True
+    # Assigned variable: the last `var =` before the sink on its line.
+    prefix = stripped[i - 1][:sink_m.start()]
+    assigns = list(re.finditer(
+        r"(?<![\w.])([A-Za-z_]\w*)\s*=(?![=>])", prefix))
+    if not assigns:
+        return False
+    var = assigns[-1].group(1)
+    set_re = re.compile(r"(?<![\w.])" + re.escape(var) +
+                        r"\s*\.\s*SetValue\s*\(")
+    reassign_re = re.compile(r"(?<![\w.])" + re.escape(var) +
+                             r"\s*=(?![=>])")
+    # Later lines in the same block: stop when the block closes. On a
+    # line holding both, a reassignment before the SetValue wins — the
+    # SetValue then acts on the new value, not the call's result.
+    depth = 0
+    for k in range(i, len(stripped)):
+        code = stripped[k]
+        set_m = set_re.search(code)
+        reassign_m = reassign_re.search(code)
+        if set_m and (reassign_m is None
+                      or set_m.start() < reassign_m.start()):
+            return True
+        if reassign_m:
+            return False
+        depth += code.count("{") - code.count("}")
+        if depth < 0:
+            return False
+    return False
+
+
 def rule_DISP001(ctx):
     """Dynamic dispatch on user-controlled input. Ruby: send /
     public_send / __send__ with a tainted method name, and
@@ -8290,7 +8690,9 @@ def rule_DISP001(ctx):
     ($obj->$method()), and variable variables ($$var / ${$var}).
     Python: getattr / setattr with a tainted attribute name, plus
     obj.__getattribute__ / obj.__setattr__ and operator.attrgetter.
-    Go: reflect MethodByName with a tainted method name."""
+    Go: reflect MethodByName with a tainted method name. C#:
+    Type.GetMethod with a tainted method name, and GetProperty /
+    GetField with a tainted name used for a set."""
     if ctx.lang == "py":
         out = []
         # getattr(obj, name[, default]) / setattr(obj, name, value): the
@@ -8494,6 +8896,93 @@ def rule_DISP001(ctx):
                     "named keys explicitly.",
                     taint=_taint_note(taint_var, taint_src,
                                      "variable variable")))
+        return out
+    if ctx.lang == "cs":
+        out = []
+        # Reflection dispatch: Type.GetMethod with a tainted method
+        # name — the lookup is the dispatch, mirroring Go's
+        # MethodByName (Invoke only executes it) — and GetProperty /
+        # GetField with a tainted name used for a set (a read is inert
+        # metadata). A literal name, or a name checked against an
+        # allowlist before the call, stays silent.
+        if not any(re.search(r"\.(GetMethod|GetProperty|GetField)\s*\(",
+                             l) for l in ctx.lines):
+            return out
+        snapshots = _cs_disp_guard_snapshots(ctx)
+        for i, line in enumerate(ctx.lines, 1):
+            code = _code_line(line, "cs")
+            stripped = _strip_strings(code)
+            sink_matches = list(re.finditer(
+                r"\.(GetMethod|GetProperty|GetField)\s*\(", stripped))
+            if not sink_matches:
+                continue
+            # Pair each real (not in a string or comment) call with
+            # its argument text: _iter_call_args yields arguments for
+            # every raw match on the line in order, so keep the
+            # indices whose match is code.
+            raw_matches = list(re.finditer(
+                r"\.(GetMethod|GetProperty|GetField)\s*\(", line))
+            real_idx = [k for k, m in enumerate(raw_matches)
+                        if m.start() < len(code)
+                        and not _in_string(code, m.start(), "cs")]
+            args_list = list(_iter_call_args(
+                ctx.lines, i, r"\.(GetMethod|GetProperty|GetField)"))
+            for sink_m, k in zip(sink_matches, real_idx):
+                if k >= len(args_list):
+                    continue
+                kind = sink_m.group(1)
+                first = _first_arg(args_list[k]).strip()
+                if not first or is_single_string_literal(first) \
+                        or _fixed_string_expression(first, "cs"):
+                    continue
+                taint_var, taint_src = ctx.flow(first, i)
+                if taint_var is None and taint_src is None:
+                    continue
+                if kind in ("GetProperty", "GetField") \
+                        and not _cs_disp_set_after(ctx, i, sink_m):
+                    continue
+                tainted_vars = [v for v in ctx.taint_asof(i)
+                                if word_in(first, v)]
+                direct = any(re.search(p, _strip_strings(first))
+                             for p in TAINT_SOURCES["cs"])
+                if (not direct and tainted_vars and all(
+                        _cs_disp_allowlisted(ctx, snapshots, v, i,
+                                             sink_m.start())
+                        for v in tainted_vars)):
+                    continue
+                if kind == "GetMethod":
+                    title = "GetMethod() with user-controlled method name"
+                    why = ("GetMethod() turns a string into a method "
+                           "call, so a user-controlled method name hands "
+                           "the attacker every public method on the "
+                           "type — including destructive ones.")
+                    fix = ("Only dispatch method names from an "
+                           "allowlist, or map the input to a fixed set "
+                           "of methods.")
+                elif kind == "GetProperty":
+                    title = ("GetProperty() with user-controlled "
+                             "property name (SetValue)")
+                    why = ("GetProperty() turns a string into a "
+                           "property lookup, and SetValue() writes to "
+                           "it, so a user-controlled property name "
+                           "hands the attacker every settable property "
+                           "on the object.")
+                    fix = ("Only dispatch property names from an "
+                           "allowlist, or map the input to a fixed set "
+                           "of properties.")
+                else:
+                    title = ("GetField() with user-controlled field "
+                             "name (SetValue)")
+                    why = ("GetField() turns a string into a field "
+                           "lookup, and SetValue() writes to it, so a "
+                           "user-controlled field name hands the "
+                           "attacker every field on the object.")
+                    fix = ("Only dispatch field names from an "
+                           "allowlist, or map the input to a fixed set "
+                           "of fields.")
+                out.append(ctx.hit(
+                    "DISP001", "high", title, i, why, fix,
+                    taint=_taint_note(taint_var, taint_src, kind + "()")))
         return out
     if ctx.lang != "rb":
         return []
@@ -19035,7 +19524,7 @@ RULES = [
     ("DESER003", ("rb",), rule_DESER003),
     ("DESER004", ("cs",), rule_DESER004),
     ("MASS001", ("rb", "py", "go"), rule_MASS001),
-    ("DISP001", ("rb", "php", "py", "go"), rule_DISP001),
+    ("DISP001", ("rb", "php", "py", "go", "cs"), rule_DISP001),
     ("SEC006", ("js", "py", "go", "php", "rb", "cs", "rs",
                 "tf", "yaml", "docker"), rule_SEC006),
     ("SEC007", ("py", "js", "rb"), rule_SEC007),

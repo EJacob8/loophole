@@ -332,7 +332,7 @@ public bool CheckTokenSafe(string providedToken, string storedToken, string apiK
     if (name == "admin") { return false; } // CMP001-safe: non-secret comparison
     if (apiKey.Equals("")) { return false; } // CMP001-safe: literal
     return false;
-
+}
 // --- Issue #839: PERM001-safe narrow ACLs ---
 public void GrantServiceAccount(string path)
 {
@@ -350,3 +350,28 @@ public void TransferChecked(Account account, decimal amount, string currentUser)
     // Debug.Assert(User.Identity.IsAuthenticated); // ASSERT001-safe: commented out
     var s = "Debug.Assert(User.Identity.IsAuthenticated)"; // ASSERT001-safe: inside a string
 }
+
+// --- Issue #846: DISP001-safe reflection dispatch (C#) ---
+public object DispatchMethodSafely(HttpRequest Request, object target, object value)
+{
+    var methodName = Request.Query["method"]; // tainted
+    var allowed = new[] { "Save", "Load" };
+    if (allowed.Contains(methodName)) // DISP001-safe: allowlisted
+    {
+        var m = target.GetType().GetMethod(methodName);
+        return m.Invoke(target, null);
+    }
+    var literal = target.GetType().GetMethod("Save"); // DISP001-safe: literal
+    var guarded = Request.Query["op"]; // tainted
+    if (!allowed.Contains(guarded)) return null; // DISP001-safe: exit guard
+    var g = target.GetType().GetMethod(guarded);
+    var propName = Request.Query["prop"]; // tainted
+    var prop = target.GetType().GetProperty(propName);
+    var current = prop.GetValue(target); // DISP001-safe: read, not a set
+    switch (methodName) // DISP001-safe: literal switch case
+    {
+        case "Save":
+            return target.GetType().GetMethod(methodName).Invoke(target, null);
+        default:
+            return null;
+    }}

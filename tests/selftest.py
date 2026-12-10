@@ -373,7 +373,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001", "ASSERT001", "DISP001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -451,7 +451,7 @@ PINNED_MATRIX = {
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
     ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
-    ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
+    ("DISP001", "cs"), ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
     ("ERR001", "go"), ("ERR001", "js"), ("ERR001", "php"), ("ERR001", "py"), ("ERR001", "rb"),
     ("EVAL001", "go"), ("EVAL001", "js"), ("EVAL001", "php"), ("EVAL001", "py"),
@@ -8384,6 +8384,110 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_disp001_csharp_dynamic_dispatch(self):
+        """DISP001 (issue #846): Type.GetMethod with a tainted method
+        name fires — tainted variable, direct source, concatenation,
+        interpolation and a multi-line call — as do GetProperty /
+        GetField with a tainted name used for a set; literal names,
+        fixed concatenations, allowlisted names (enclosing positive
+        guard, exit guard, literal switch case, equality guard),
+        a GetProperty/GetField read and string/comment mentions stay
+        silent. A sink inside the rejection branch, a guard after the
+        sink, a reassignment after the guard, an allowlist built from
+        request input, and `||` / `&&`-weakened guards still fire."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using System;\n"                                              # 1
+            "public class Dispatch {\n"                                     # 2
+            "    public object Run(HttpRequest Request, object target, object value) {\n"  # 3
+            "        var allowed = new[] { \"Save\", \"Load\" };\n"          # 4
+            "        var built = new[] { Request.Query[\"x\"] };\n"          # 5
+            "        var methodName = Request.Query[\"method\"];\n"          # 6
+            "        var m = target.GetType().GetMethod(methodName);\n"      # 7 DISP001
+            "        return m.Invoke(target, null);\n"                       # 8
+            "        var direct = target.GetType().GetMethod(Request.Query[\"method\"]);\n"  # 9 DISP001
+            "        var concat = target.GetType().GetMethod(\"Do\" + methodName);\n"  # 10 DISP001
+            "        var interp = target.GetType().GetMethod($\"Run_{methodName}\");\n"  # 11 DISP001
+            "        var lit = target.GetType().GetMethod(\"Save\");\n"      # 12 silent
+            "        var fixedLit = target.GetType().GetMethod(\"Do\" + \"Save\");\n"  # 13 silent
+            "        var multi = target.GetType().GetMethod(\n"             # 14 DISP001
+            "            methodName);\n"                                     # 15
+            "        if (allowed.Contains(methodName)) {\n"                  # 16
+            "            var g1 = target.GetType().GetMethod(methodName);\n" # 17 silent
+            "        }\n"                                                    # 18
+            "        if (built.Contains(methodName)) {\n"                    # 19
+            "            var g2 = target.GetType().GetMethod(methodName);\n" # 20 DISP001
+            "        }\n"                                                    # 21
+            "        var op = Request.Query[\"op\"];\n"                      # 22
+            "        if (!allowed.Contains(op)) return null;\n"              # 23
+            "        var g3 = target.GetType().GetMethod(op);\n"             # 24 silent
+            "        var action = Request.Query[\"action\"];\n"              # 25
+            "        switch (action) {\n"                                    # 26
+            "            case \"Save\":\n"                                   # 27
+            "                var g4 = target.GetType().GetMethod(action);\n" # 28 silent
+            "                break;\n"                                      # 29
+            "            default:\n"                                        # 30
+            "                var g5 = target.GetType().GetMethod(action);\n" # 31 DISP001
+            "                break;\n"                                      # 32
+            "        }\n"                                                    # 33
+            "        var propName = Request.Query[\"prop\"];\n"              # 34
+            "        target.GetType().GetProperty(propName).SetValue(target, value);\n"  # 35 DISP001
+            "        var prop2 = target.GetType().GetProperty(propName);\n"  # 36 silent (read)
+            "        var cur = prop2.GetValue(target);\n"                    # 37
+            "        var fieldName = Request.Query[\"field\"];\n"            # 38
+            "        var field = target.GetType().GetField(fieldName);\n"    # 39 DISP001
+            "        field.SetValue(target, value);\n"                       # 40
+            "        var litProp = target.GetType().GetProperty(\"Name\");\n" # 41 silent
+            "        var s = \"target.GetType().GetMethod(methodName)\";\n"   # 42 silent
+            "        // target.GetType().GetMethod(methodName);\n"           # 43 silent
+            "        var other = Request.Query[\"other\"];\n"                # 44
+            "        if (allowed.Contains(other)) {\n"                       # 45
+            "            other = Request.Query[\"evil\"];\n"                 # 46
+            "            var g6 = target.GetType().GetMethod(other);\n"      # 47 DISP001
+            "        }\n"                                                    # 48
+            "        var choice = Request.Query[\"choice\"];\n"              # 49
+            "        if (choice == \"Save\" || choice == \"Load\") {\n"       # 50
+            "            var g7 = target.GetType().GetMethod(choice);\n"     # 51 DISP001
+            "        }\n"                                                    # 52
+            "        var cmd = Request.Query[\"cmd\"];\n"                    # 53
+            "        if (!allowed.Contains(cmd) && !allowed.Contains(cmd)) {\n"  # 54
+            "            return null;\n"                                     # 55
+            "        }\n"                                                    # 56
+            "        var g8 = target.GetType().GetMethod(cmd);\n"            # 57 DISP001
+            "        if (methodName == \"Save\") {\n"                        # 58
+            "            var g9 = target.GetType().GetMethod(methodName);\n" # 59 silent
+            "        }\n"                                                    # 60
+            "        return null;\n"                                        # 61
+            "    }\n"                                                        # 62
+            "}\n"                                                            # 63
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = loophalt.scan_file(path)
+            by_key = {(f.rule_id, f.line): f for f in findings}
+            for ln in (7, 9, 10, 11, 14, 20, 31, 35, 39, 47, 51, 57):
+                self.assertIn(("DISP001", ln), by_key,
+                              f"DISP001 line {ln} missing")
+                self.assertEqual(by_key[("DISP001", ln)].severity, "high")
+            self.assertIn("methodName", by_key[("DISP001", 7)].taint)
+            self.assertIn("Request.Query",
+                          by_key[("DISP001", 9)].taint)
+            self.assertIn("propName", by_key[("DISP001", 35)].taint)
+            self.assertIn("fieldName", by_key[("DISP001", 39)].taint)
+            for ln in (12, 13, 15, 17, 24, 28, 36, 40, 41, 42, 43, 59):
+                self.assertNotIn(ln, {f.line for f in findings},
+                                 f"line {ln}: safe counterpart flagged")
+            # only DISP001 flags on the tainted dispatch line
+            self.assertEqual(
+                [f.rule_id for f in findings if f.line == 7],
+                ["DISP001"])
+        finally:
+            os.unlink(path)
+
     def test_assert001_php(self):
         """ASSERT001 (issue #363): PHP assert() guarding auth / request
         data fires; a real if/throw check, internal-invariant asserts,
@@ -12519,12 +12623,13 @@ class TestCache(unittest.TestCase):
         (issue #903), and to 86 when CRY005 was ported to Rust
         (issue #835), and to 89 when ASSERT001 was ported to C#
         (issue #851), and to 90 when
-        CLEAR001 was ported to Rust (issue #840); the version-3
+        CLEAR001 was ported to Rust (issue #840), and to 91 when DISP001 was ported to C#
+        (issue #846); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 90,
-                         "CACHE_VERSION must be 90 after the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 91,
+                         "CACHE_VERSION must be 91 after the DISP001 C# port (issue #846) landed on top of the CLEAR001 Rust port (issue #840) landed on top of the ASSERT001 C# port (issue #851) landed on top of the CRY005 Rust port (issue #835) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
