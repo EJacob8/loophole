@@ -308,6 +308,11 @@ class Admin::UsersController < ApplicationController
   end
 end
 
+# --- Issue #712: CRY007 safe counterparts (must stay silent) ---
+strong_hash = BCrypt::Password.create(pw, cost: 12) # CRY007-safe: recommended cost
+default_hash = BCrypt::Password.create(pw) # CRY007-safe: gem default cost (12)
+boundary_hash = BCrypt::Password.create(pw, cost: 10) # CRY007-safe: minimum cost
+var_hash = BCrypt::Password.create(pw, cost: cost) # CRY007-safe: non-numeric cost
 # --- Issue #721: File.open, URI.open, and plain filenames stay silent (CMD008-safe) ---
 File.open("|not_a_shell_pipe", "r")
 URI.open("|not_a_shell_pipe")
