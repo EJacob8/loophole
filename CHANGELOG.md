@@ -8,6 +8,18 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 - **EVAL007 (fixes #367)** — new rule: Ruby `require` / `require_relative` / `load` with a user-controlled path now fire EVAL007 (critical, CWE-706) — a tainted variable (`plugin = params[:plugin]; require plugin`), a direct source (`require params[:plugin]`), or live `#{...}` interpolation of user input (`load "lib/#{params[:file]}.rb"`) — while literal paths (`require "json"`, `load "lib/tasks.rake"`) and interpolation of constants stay silent. Ruby fixtures extended and covered by selftest; 125 rules total.
 
+- **SQLI001–SQLI004 stop flagging scalar-cast values (fixes #903)** —
+  a value that passes through a scalar cast — PHP `(int)$_GET['id']` /
+  `intval(...)`, Python `int(...)`, Go `strconv.Atoi` / `strconv.Itoa`
+  and numeric conversions, JS `Number(...)` / `parseInt(...)` /
+  `parseFloat(...)` — no longer fires SQLI001–SQLI004 (high, CWE-89):
+  a numeric cast cannot carry SQL syntax, so the old HIGH finding on
+  the normal, recommended way of making an ID safe was a false
+  positive. The same code without the cast still fires, as does a cast
+  value mixed with raw input. One regression fixture per language
+  added and covered by selftest; `CACHE_VERSION` 85. (The BENCHMARK.md
+  staleness mentioned in the issue is a separate follow-up, not done
+  here.)
 - **DESER001 ported to C# (fixes #842)** — `JsonConvert.DeserializeObject`
   / `PopulateObject` on dynamic data now fires DESER001 (high when the
   payload is user-controlled, medium for dynamic data of unknown origin,
