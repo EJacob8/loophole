@@ -259,6 +259,11 @@ CACHE_VERSION = 80
 CACHE_VERSION = 81# v82: CRY007 now checks Ruby files (issue #712), so previously silent
 # BCrypt::Password.create() calls with a low cost are now reported.
 CACHE_VERSION = 82
+# v83: DESER001 now checks C# files (issue #842), so previously silent
+# JsonConvert.DeserializeObject / PopulateObject calls with
+# TypeNameHandling switched on are now reported and caches need
+# rescanning.
+CACHE_VERSION = 83
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -10503,6 +10508,84 @@ def rule_DESER001(ctx):
             "in the payload — remote code execution from a crafted string.",
             "Use JSON.parse() for untrusted data; never a deserializer "
             "that revives functions/objects.")
+    elif ctx.lang == "cs":
+        # Json.NET with type-name handling switched on: a
+        # JsonConvert.DeserializeObject / PopulateObject call is a sink
+        # only when it runs under dangerous settings — a settings
+        # variable assigned TypeNameHandling.All / Auto / Arrays /
+        # Objects (at declaration or later), or an inline settings
+        # object carrying one of those values. A plain call with
+        # default settings (or TypeNameHandling.None) stays silent,
+        # as does a constant payload.
+        code_lines = [_code_line(l, "cs") for l in ctx.lines]
+        code_text = "\n".join(code_lines)
+        tnh = (r"TypeNameHandling\s*=\s*(?:[A-Za-z_][\w.]*\s*\.\s*)?"
+               r"(All|Auto|Arrays|Objects)\b")
+        if not re.search(tnh, code_text):
+            return out
+        dangerous = set()
+        for m in re.finditer(
+                r"(?:var\s+|JsonSerializerSettings\s+)?([A-Za-z_]\w*)"
+                r"\s*=\s*new\s+JsonSerializerSettings\s*\{([^}]*)\}",
+                code_text):
+            if re.search(tnh, m.group(2)):
+                dangerous.add(m.group(1))
+        for m in re.finditer(
+                r"([A-Za-z_]\w*)\s*\.\s*TypeNameHandling\s*=\s*"
+                r"(?:[A-Za-z_][\w.]*\s*\.\s*)?(All|Auto|Arrays|Objects)\b",
+                code_text):
+            dangerous.add(m.group(1))
+        for i, line in enumerate(ctx.lines, 1):
+            code = code_lines[i - 1]
+            if "JsonConvert" not in code:
+                continue
+            for pat, sink in (
+                    (r"JsonConvert\.DeserializeObject(?:<[^>]*>)?",
+                     "DeserializeObject"),
+                    (r"JsonConvert\.PopulateObject", "PopulateObject")):
+                for args in _iter_call_args(ctx.lines, i, pat):
+                    # The call must run under dangerous settings: a
+                    # tracked settings variable, or an inline settings
+                    # object with a dangerous TypeNameHandling value.
+                    under = re.search(tnh, args) is not None
+                    if not under:
+                        for arg in _split_top_level_args(args):
+                            if arg.strip() in dangerous:
+                                under = True
+                                break
+                    if not under:
+                        continue
+                    first = _first_arg(args).strip()
+                    if _is_constant_payload(first):
+                        continue  # constant payload: inert
+                    taint_var, taint_src = ctx.flow(first, i)
+                    if taint_var or taint_src:
+                        out.append(ctx.hit(
+                            "DESER001", "high",
+                            "JsonConvert.%s on user-controlled input" % sink,
+                            i,
+                            "JsonConvert.%s with TypeNameHandling enabled "
+                            "deserializes attacker-controlled JSON — the "
+                            "$type field instantiates arbitrary types, "
+                            "turning untrusted JSON into code execution."
+                            % sink,
+                            "Never deserialize untrusted JSON with "
+                            "TypeNameHandling switched on. Use the default "
+                            "settings (or TypeNameHandling.None), or "
+                            "System.Text.Json instead.",
+                            taint=_taint_note(taint_var, taint_src, sink)))
+                    else:
+                        out.append(ctx.hit(
+                            "DESER001", "medium",
+                            "JsonConvert.%s on dynamic data" % sink, i,
+                            "JsonConvert.%s with TypeNameHandling enabled "
+                            "on data of unknown origin is arbitrary code "
+                            "execution if the data is ever "
+                            "attacker-controlled — the $type field "
+                            "instantiates arbitrary types." % sink,
+                            "Use the default settings (or "
+                            "TypeNameHandling.None) for untrusted JSON, or "
+                            "System.Text.Json instead."))
     return out
 
 
@@ -18389,7 +18472,7 @@ RULES = [
     ("DBG001", ("js", "py", "go", "php", "rb", "cs"), rule_DBG001),
     ("ERR001", ("js", "py", "go", "php", "rb"), rule_ERR001),
     ("PROTO001", ("js",), rule_PROTO001),
-    ("DESER001", ("js", "py", "php"), rule_DESER001),
+    ("DESER001", ("js", "py", "php", "cs"), rule_DESER001),
     ("NOSQL001", ("js", "py", "php", "go", "cs", "rs"), rule_NOSQL001),
     ("XXE001", ("py", "php", "cs"), rule_XXE001),
     ("REDIR001", ("js", "py", "go", "php", "rb", "cs"), rule_REDIR001),
