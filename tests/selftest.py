@@ -7995,6 +7995,80 @@ class TestFixtures(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_issue903_sqli_scalar_cast(self):
+        """Issue #903: a value that passes through a scalar cast is
+        inert for SQLI001-SQLI004 — a numeric cast cannot carry SQL
+        syntax — so the cast shapes stay silent while the same code
+        without the cast still fires high, including a cast value
+        mixed with raw input and an inline cast of a source."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+
+        def sqli(source, suffix):
+            with tempfile.NamedTemporaryFile(
+                    suffix=suffix, mode="w", delete=False) as tmp:
+                tmp.write(source)
+                path = tmp.name
+            try:
+                return {f.rule_id for f in loophalt.scan_file(path)
+                        if f.rule_id.startswith("SQLI")}
+            finally:
+                os.unlink(path)
+
+        cases = [
+            # (suffix, cast source, raw source, rule)
+            (".php",
+             "<?php\n$id = (int)$_GET['id'];\n"
+             "mysqli_query($conn, \"SELECT * FROM users WHERE id = $id\");\n",
+             "<?php\n$id = $_GET['id'];\n"
+             "mysqli_query($conn, \"SELECT * FROM users WHERE id = $id\");\n",
+             "SQLI004"),
+            (".py",
+             "n = int(request.args.get('n'))\n"
+             "cur.execute(\"SELECT * FROM t WHERE id = \" + str(n))\n",
+             "n = request.args.get('n')\n"
+             "cur.execute(\"SELECT * FROM t WHERE id = \" + str(n))\n",
+             "SQLI002"),
+            (".go",
+             "package main\n\nimport \"strconv\"\n\n"
+             "func f(r *http.Request, db *sql.DB) {\n"
+             "\tid, _ := strconv.Atoi(r.URL.Query().Get(\"id\"))\n"
+             "\tdb.Query(\"SELECT * FROM t WHERE id = \" + strconv.Itoa(id))\n"
+             "}\n",
+             "package main\n\n"
+             "func f(r *http.Request, db *sql.DB) {\n"
+             "\tid := r.URL.Query().Get(\"id\")\n"
+             "\tdb.Query(\"SELECT * FROM t WHERE id = \" + id)\n"
+             "}\n",
+             "SQLI003"),
+            (".js",
+             "const id = Number(req.query.n);\n"
+             "db.query(\"SELECT * FROM t WHERE id = \" + id);\n",
+             "const id = req.query.n;\n"
+             "db.query(\"SELECT * FROM t WHERE id = \" + id);\n",
+             "SQLI001"),
+        ]
+        for suffix, cast, raw, rule in cases:
+            self.assertEqual(
+                sqli(cast, suffix), set(),
+                f"{suffix}: scalar-cast SQL must stay silent")
+            self.assertEqual(
+                sqli(raw, suffix), {rule},
+                f"{suffix}: same code without the cast must fire {rule}")
+        # A cast value mixed with raw input still fires.
+        self.assertEqual(
+            sqli("const id = Number(req.query.n);\n"
+                 "db.query(\"SELECT * FROM t WHERE id = \" + id "
+                 "+ req.query.name);\n", ".js"),
+            {"SQLI001"},
+            "cast value mixed with raw input must still fire")
+        # An inline cast of a source stays silent too.
+        self.assertEqual(
+            sqli("db.query(\"SELECT * FROM t WHERE id = \" "
+                 "+ Number(req.query.n));\n", ".js"),
+            set(),
+            "inline Number() cast must stay silent")
+
     def test_disp001_ruby_dynamic_dispatch(self):
         """DISP001 (issue #215): send / public_send / __send__ with a
         tainted method name and .constantize on a tainted class name
@@ -12395,18 +12469,15 @@ class TestCache(unittest.TestCase):
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
         HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 83 when
         DESER001 was ported to C# (issue #842), and to 84 when
-        DESER004 learned the other unsafe .NET deserializers (issue #505), and to 90 when
+        DESER004 learned the other unsafe .NET deserializers (issue #505), and to 85 when
+        SQLI001-SQLI004 stopped flagging scalar-cast values
+        (issue #903), and to 90 when
         CLEAR001 was ported to Rust (issue #840); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
         self.assertEqual(loophalt.CACHE_VERSION, 90,
-                         "CACHE_VERSION must be 90 after the CLEAR001 Rust port "
-                         "(issue #840) landed on top of DESER004 learning "
-                         "the other unsafe .NET deserializers (issue #505) "
-                         "landed on top of the DESER001 C# port (issue #842) "
-                         "landed on top of the CRY007 Ruby port (issue #712) "
-                         "landed on top of the HDR002 PHP port "
+                         "CACHE_VERSION must be 90 after the CLEAR001 Rust port (issue #840) landed on top of the SQLI scalar-cast fix (issue #903) landed on top of DESER004 learned the other unsafe .NET deserializers (issue #505) landed on top of the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "
                          "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
