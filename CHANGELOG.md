@@ -6,6 +6,15 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
+  `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
+  `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
+  A strong HSTS max-age, a CSP without 'unsafe-inline'/'unsafe-eval', and
+  X-Frame-Options DENY/SAMEORIGIN stay silent, as does a `Location:`
+  redirect on its own and a header value held in a variable. PHP fixtures
+  extended and covered by selftest; `scan --rules` lists HDR002 with
+  `js,py,go,php`; `CACHE_VERSION` 81.
+
 - **XSS005 ported to Ruby (fixes #847)** — `raw(tainted)` /
   `tainted.html_safe` in `.rb` and ERB templates (including ERB
   inside a `render inline:` string) now fire XSS005 (high, CWE-79)

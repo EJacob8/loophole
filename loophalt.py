@@ -253,6 +253,10 @@ CACHE_VERSION = 79
 # raw() / .html_safe calls on dynamic values are now reported and
 # caches need rescanning.
 CACHE_VERSION = 80
+# v81: HDR002 now checks PHP files (issue #853), so previously silent
+# header() calls setting weak security-header values are now reported
+# and caches need rescanning.
+CACHE_VERSION = 81
 
 # Home of the rule docs: the README rules table carries one named anchor
 # per rule (<a name="rule-sec001">), so every rule links to its own row.
@@ -14268,7 +14272,10 @@ def rule_HDR002(ctx):
     one year (or missing entirely), a CSP containing 'unsafe-inline'
     / 'unsafe-eval', and an X-Frame-Options value other than DENY /
     SAMEORIGIN. Same languages and entrypoint gating as HDR001
-    (js/py/go); a bare mention in a comment stays silent.
+    (js/py/go); PHP (issue #853) has no framework entrypoint to
+    gate on, so a file counts when it sends one of the three headers
+    with a header() call — a Location: redirect alone is not a
+    security header. A bare mention in a comment stays silent.
     """
     text = "\n".join(ctx.lines)
     if ctx.lang == "js":
@@ -14285,6 +14292,17 @@ def rule_HDR002(ctx):
         if not re.search(r"ListenAndServe(TLS)?\s*\(|ServeTLS\s*\(|http\.Server\s*\{|"
                          r"http\.HandleFunc\s*\(|(?:http|mux)\.Handle\s*\(|"
                          r"mux\.NewRouter\s*\(|http\.NewServeMux\s*\(", text):
+            return []
+    elif ctx.lang == "php":
+        # PHP has no framework entrypoint to gate on: a file that sends
+        # headers is itself the response. Require a header() call naming
+        # one of the three judged headers — a Location: redirect, a
+        # header name held in a variable, or a bare mention in a comment
+        # does not count, and the per-line loop below only judges HSTS /
+        # CSP / X-Frame-Options lines anyway.
+        if not re.search(
+                r"(?i)\bheader\s*\(\s*['\"](?:Strict-Transport-Security|"
+                r"Content-Security-Policy|X-Frame-Options)\b", text):
             return []
     else:
         return []
@@ -18361,7 +18379,7 @@ RULES = [
     ("LOG002", ("js", "py", "go", "php", "rb", "cs"), rule_LOG002),
     ("LDAP001", ("js", "py", "php", "rb", "cs", "rs"), rule_LDAP001),
     ("HDR001", ("js", "py", "go", "php", "cs", "rs"), rule_HDR001),
-    ("HDR002", ("js", "py", "go"), rule_HDR002),
+    ("HDR002", ("js", "py", "go", "php"), rule_HDR002),
     ("SSTI001", ("js", "py", "go", "php", "rb", "rs"), rule_SSTI001),
     ("COOKIE001", ("js", "py", "php", "rb", "rs"), rule_COOKIE001),
     ("RAND004", ("php",), rule_RAND004),
