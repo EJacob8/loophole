@@ -373,7 +373,7 @@ EXPECTED = {
                      "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY004", "CRY006", "CRY007", "REDOS001", "ZIP001", "LOG001", "LOG002", "SSRF001", "XPATH001", "XSS007", "REDOS002", "TIMEOUT001", "UPL001", "BIND001", "SSTI001", "CORS002", "CSRF002", "DBG001", "AUTH001", "CMP001", "SEC007", "COOKIE001", "XSS005"},
     "ruby_vuln.erb": {"CMD005", "SQLI005", "EVAL004", "DESER003", "RAND005", "XSS007", "SSTI001", "MASS001", "XSS005"},    "cs_vuln.cs": {"CRY004", "CRY005", "SEC006", "CMD006", "SQLI006", "XSS008", "DESER004", "TLS005", "LOG001",
                    "SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "CRY001", "CRY002", "CRY003",
-                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001"},
+                   "CRY006", "CRY007", "AUTH001", "NOSQL001", "HDR001", "EXC001", "LDAP001", "UPL001", "PATH002", "REDIR001", "JWT001", "SSRF001", "BIND001", "JWT002", "TIMEOUT001", "XPATH001", "XXE001", "TLS002", "CLEAR001", "LOG002", "CMP001", "DBG001", "CRLF001", "ZIP001", "PERM001", "DESER001"},
     "rs_vuln.rs": {"SEC001", "SEC002", "SEC003", "SEC004", "SEC005", "SEC006",
                    "SQLI007", "CMD007", "TLS001", "TLS003", "CRY001", "CRY002", "CRY006",
                    "PATH001", "PATH002", "REDOS001", "PERM001", "BIND001", "HDR001", "CORS001", "CORS002", "JWT002", "COOKIE001", "JWT001", "NOSQL001", "SSRF001", "TIMEOUT001", "CRY007", "CRY004",
@@ -448,7 +448,7 @@ PINNED_MATRIX = {
     ("CRY006", "go"), ("CRY006", "js"), ("CRY006", "php"), ("CRY006", "py"),
     ("CRY006", "rb"), ("CRY006", "rs"), ("CRY007", "cs"), ("CRY007", "go"), ("CRY007", "js"),
     ("CRY007", "php"), ("CRY007", "py"), ("CRY007", "rb"), ("CRY007", "rs"), ("CSRF001", "go"), ("CSRF001", "js"),
-    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"),
+    ("CSRF001", "php"), ("CSRF001", "py"), ("CSRF001", "rs"), ("CSRF002", "rb"), ("DBG001", "go"), ("DBG001", "js"),    ("DBG001", "php"), ("DBG001", "py"), ("DBG001", "rb"), ("DBG001", "cs"), ("DESER001", "js"), ("DESER001", "php"), ("DESER001", "py"), ("DESER001", "cs"),
     ("DESER002", "js"), ("DESER002", "py"), ("DESER003", "rb"), ("DESER004", "cs"),
     ("DISP001", "go"), ("DISP001", "php"), ("DISP001", "py"), ("DISP001", "rb"), ("DOCK001", "docker"), ("DOCK002", "docker"),
     ("DOCK003", "docker"), ("DOCK004", "docker"), ("DOCK005", "docker"), ("DOS001", "go"), ("PLG001", "go"),
@@ -4253,6 +4253,114 @@ class TestFixtures(unittest.TestCase):
                     want, hit_line,
                     "ZIP001 hit the wrong line "
                     f"(want {want!r} on {hit_line!r}):\n{source}")
+
+    def test_csharp_deser001_fixture_lines(self):
+        """Issue #842: every DESER001-marked line in cs_vuln.cs fires
+        DESER001, and no other line in the fixture does."""
+        _code, findings = scan(os.path.join(FIX, "cs_vuln.cs"))
+        deser_lines = {f["line"] for f in findings
+                       if f["rule_id"] == "DESER001"}
+        with open(os.path.join(FIX, "cs_vuln.cs"),
+                  encoding="utf-8") as fh:
+            lines = fh.readlines()
+        expected_lines = {
+            i for i, line in enumerate(lines, 1)
+            if "// DESER001" in line
+        }
+        self.assertEqual(
+            deser_lines, expected_lines,
+            "DESER001 fixture lines mismatch: "
+            f"missing {sorted(expected_lines - deser_lines)}, "
+            f"extra {sorted(deser_lines - expected_lines)}")
+        self.assertEqual(
+            {f["severity"] for f in findings
+             if f["rule_id"] == "DESER001"}, {"high", "medium"})
+
+    def test_deser001_cs(self):
+        """DESER001 (C#): JsonConvert calls fire only when the call runs
+        under dangerous settings — a tracked settings variable, an
+        inline settings object, or a later property assignment.
+        Default settings, None, a constant payload and a sink named
+        only in a comment stay silent (issue #842)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using Newtonsoft.Json;\n"                                  # 1
+            "var userJson = Request.Query[\"json\"];\n"                  # 2
+            "var settings = new JsonSerializerSettings "                # 3
+            "{ TypeNameHandling = TypeNameHandling.All };\n"
+            "var a = JsonConvert.DeserializeObject<object>(userJson, settings);\n"  # 4
+            "var b = JsonConvert.DeserializeObject<object>(\n"          # 5
+            "    Request.Query[\"p\"], settings);\n"                     # 6
+            "var c = JsonConvert.DeserializeObject<object>(\n"          # 7
+            "    \"{\\\"x\\\": 1}\", settings);\n"                       # 8
+            "var d = JsonConvert.DeserializeObject<object>(userJson);\n"  # 9
+            "// JsonConvert.DeserializeObject<object>(userJson, settings);\n"  # 10
+            "var auto = new JsonSerializerSettings "                    # 11
+            "{ TypeNameHandling = TypeNameHandling.Auto };\n"
+            "var e = JsonConvert.DeserializeObject<object>(userJson, auto);\n"  # 12
+            "var none = new JsonSerializerSettings "                    # 13
+            "{ TypeNameHandling = TypeNameHandling.None };\n"
+            "var f = JsonConvert.DeserializeObject<object>(userJson, none);\n"  # 14
+            "var g = JsonConvert.DeserializeObject<object>(userJson,\n"  # 15
+            "    new JsonSerializerSettings\n"                         # 16
+            "    { TypeNameHandling = TypeNameHandling.Arrays });\n"   # 17
+            "var late = new JsonSerializerSettings();\n"               # 18
+            "late.TypeNameHandling = TypeNameHandling.Objects;\n"      # 19
+            "var h = JsonConvert.DeserializeObject<object>(userJson, late);\n"  # 20
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "DESER001"]
+            by_line = {f.line: f for f in findings}
+            # Lines 4 (tainted, high), 5 (multi-line, high),
+            # 12 (Auto setting, high), 15 (inline Arrays settings,
+            # high) and 20 (late Objects assignment, high) fire.
+            # Lines 7-8 (constant payload), 9 (no settings argument —
+            # default settings), 10 (comment) and 14 (None settings)
+            # stay silent.
+            self.assertEqual(sorted(by_line), [4, 5, 12, 15, 20],
+                             "DESER001 C# lines mismatch: "
+                             f"{sorted(by_line)}")
+            for ln in (4, 5, 12, 15, 20):
+                self.assertEqual(by_line[ln].severity, "high",
+                                 f"line {ln}: tainted DeserializeObject "
+                                 "should be high")
+            self.assertTrue(by_line[4].taint,
+                            "line 4: finding should carry a taint note")
+        finally:
+            os.unlink(path)
+
+    def test_deser001_cs_default_settings_silent(self):
+        """DESER001 (C#): with no dangerous TypeNameHandling in the
+        file, plain JsonConvert calls stay silent — including a
+        TypeNameHandling.None settings object (issue #842)."""
+        sys.path.insert(0, ROOT)
+        import loophalt
+        src = (
+            "using Newtonsoft.Json;\n"
+            "var userJson = Request.Query[\"json\"];\n"
+            "var a = JsonConvert.DeserializeObject<User>(userJson);\n"
+            "var none = new JsonSerializerSettings "
+            "{ TypeNameHandling = TypeNameHandling.None };\n"
+            "var b = JsonConvert.DeserializeObject<object>(userJson, none);\n"
+        )
+        with tempfile.NamedTemporaryFile(
+                suffix=".cs", mode="w", delete=False) as tmp:
+            tmp.write(src)
+            path = tmp.name
+        try:
+            findings = [f for f in loophalt.scan_file(path)
+                        if f.rule_id == "DESER001"]
+            self.assertEqual(findings, [],
+                             "DESER001 must stay silent without a "
+                             "dangerous TypeNameHandling setting")
+        finally:
+            os.unlink(path)
 
     def test_csharp_zip001_fixture_lines(self):
         """Issue #474: every ZIP001-marked line in cs_vuln.cs fires
@@ -12136,12 +12244,13 @@ class TestCache(unittest.TestCase):
         PERM001 was ported to C# (issue #839), and to 79 when
         SES001 was added for PHP session fixation (issue #720), and to
         80 when XSS005 was ported to Ruby (issue #847), and to 81 when
-        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712); the version-3
+        HDR002 was ported to PHP (issue #853), and to 82 when CRY007 was ported to Ruby (issue #712), and to 83 when
+        DESER001 was ported to C# (issue #842); the version-3
         rejection behaviour is unchanged."""
         sys.path.insert(0, ROOT)
         import loophalt
-        self.assertEqual(loophalt.CACHE_VERSION, 82,
-                         "CACHE_VERSION must be 82 after the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
+        self.assertEqual(loophalt.CACHE_VERSION, 83,
+                         "CACHE_VERSION must be 83 after the DESER001 C# port (issue #842) landed on top of the CRY007 Ruby port (issue #712) landed on top of the HDR002 PHP port "
                          "(issue #853) landed on top of the XSS005 Ruby port "                         "(issue #847) landed on top of the SES001 addition "
                          "(issue #720) landed on top of the PERM001 C# port "
                          "(issue #839) landed on top of the XPATH001 Rust port "
