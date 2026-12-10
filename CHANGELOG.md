@@ -6,6 +6,16 @@ All notable changes to Loophalt (formerly Loophole) are documented here.
 
 ### Added
 
+- **DESER001 ported to C# (fixes #842)** — `JsonConvert.DeserializeObject`
+  / `PopulateObject` on dynamic data now fires DESER001 (high when the
+  payload is user-controlled, medium for dynamic data of unknown origin,
+  CWE-502) when the call runs under `TypeNameHandling.All` / `Auto` /
+  `Arrays` / `Objects` — via a settings variable, a later property
+  assignment, or an inline settings object. A plain call with default
+  settings, `TypeNameHandling.None`, a constant payload, and a sink named
+  only in a comment stay silent. C# fixtures extended and covered by
+  selftest; `scan --rules` lists DESER001 with `js,py,php,cs`;
+  `CACHE_VERSION` 83.
 - **HDR002 ported to PHP (fixes #853)** — `header("Strict-Transport-Security: max-age=60")`,
   `header("Content-Security-Policy: default-src 'self' 'unsafe-inline'")` and
   `header("X-Frame-Options: ALLOWALL")` now fire HDR002 (medium, CWE-693).
